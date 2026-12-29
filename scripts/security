@@ -23,6 +23,15 @@ else
   fi
 fi
 
+# CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow <= 13.0.0 ImageMath integer
+# divide/modulo can raise SIGFPE on a crafted mode-I TIFF. No fixed Pillow
+# release exists yet (upstream fix merged 2026-11-27; latest PyPI is 13.0.0).
+# Pillow is only pulled in by the optional export-pdf/test-pdf extras via
+# fpdf2, and nothing here calls PIL.ImageMath (our PDF export writes text
+# only). Remove this ignore once Pillow > 13.0.0 is locked; tracked in
+# TO_DO.md.
+audit_ignores=(--ignore-vuln CVE-2026-137940)
+
 # All third-party packages live in optional extras ([project].dependencies is
 # empty), so audit the full locked set from uv.lock when uv is available. Fall
 # back to auditing the installed environment rather than skipping the check.
@@ -34,10 +43,11 @@ elif command -v uv >/dev/null 2>&1 && [ -f uv.lock ]; then
   trap 'rm -f "$locked_reqs"' EXIT
   echo "==> pip-audit (locked dependencies from uv.lock, all extras)"
   uv export --frozen --all-extras --no-emit-project --quiet >"$locked_reqs"
-  pip-audit --progress-spinner off --require-hashes --disable-pip -r "$locked_reqs"
+  pip-audit --progress-spinner off --require-hashes --disable-pip \
+    "${audit_ignores[@]}" -r "$locked_reqs"
 else
   echo "==> pip-audit (installed environment; install uv to audit uv.lock instead)"
-  pip-audit --progress-spinner off
+  pip-audit --progress-spinner off "${audit_ignores[@]}"
 fi
 
 if command -v bandit >/dev/null 2>&1; then
