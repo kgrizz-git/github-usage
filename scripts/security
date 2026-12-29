@@ -32,6 +32,17 @@ fi
 # TO_DO.md.
 audit_ignores=(--ignore-vuln CVE-2026-137940)
 
+# Guard the temporary Pillow suppression: if package code starts using Pillow
+# image APIs while the ignore is present, fail loudly so reachability is
+# re-evaluated instead of silently hiding the advisory. Remove this guard
+# together with the ignore once Pillow > 13.0.0 is locked.
+if grep -R -E -n --include='*.py' \
+  '(ImageMath|(^|[^A-Za-z0-9_])(from PIL|import PIL)|\.image\()' src >/dev/null 2>&1; then
+  echo "ERROR: Pillow image APIs found in src/ while CVE-2026-137940 is ignored." >&2
+  echo "       Re-evaluate reachability and bump Pillow or remove the ignore in scripts/security." >&2
+  exit 1
+fi
+
 # All third-party packages live in optional extras ([project].dependencies is
 # empty), so audit the full locked set from uv.lock when uv is available. Fall
 # back to auditing the installed environment rather than skipping the check.
