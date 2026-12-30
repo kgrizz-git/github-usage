@@ -5,12 +5,10 @@
 ## Security & Content Checks (top priority)
 
 - [ ] Remove the temporary `CVE-2026-137940` ignore in `scripts/security`, its `scripts/check-pillow-image-usage` guard and `tests/test_check_pillow_image_usage.py` coverage, and bump locked Pillow past 13.0.0 once a fixed release is published (upstream fix merged 2026-11-27; PyPI latest is 13.0.0 with no patched release yet). Pillow is only pulled in by the optional `export-pdf`/`test-pdf` extras via `fpdf2`, and the vulnerable `PIL.ImageMath` path is unused.
-- [ ] Broaden generated-content guardrails beyond the current filename-only `forbid-generated-reports` hook (matches `github-usage-*.json`) into a content-aware check in `scripts/security` + the `Security` CI workflow that flags committed files containing:
+- [ ] Content-aware generated-report guardrails ([plan](docs/superpowers/plans/2026-12-30-content-aware-guardrails.md)): broaden the filename-only `forbid-generated-reports` hook (matches `github-usage-*.json`) into a content-aware check in `scripts/security` + the `Security` CI workflow that flags committed files containing:
   - absolute local paths (e.g. `/Users/`, `C:\`, `/tmp/`, `/var/`)
   - unredacted report output in **email bodies (plain-text + HTML)**, **text**, and **PDF** exports — email is the main gap today (`redact.py` covers file exports only, not email bodies; PDF output needs verification), plus generated report artifacts in any format (`.json`, `.txt`, `.pdf`, `.xlsx`, `.csv`)
-- [ ] Add a dependency/vulnerability CI step: run `pip-audit` (already a `[dev]` dep, currently only invoked implicitly via `scripts/security`) as an explicit always-failing job in `.github/workflows/security.yml`.
-- [ ] Add tests for the above: content-check unit tests with absolute-path/report-artifact fixtures, redaction coverage for email/PDF output, and the dependency/complexity/coverage gates' behavior.
-- [ ] Add an inventoried `scripts/sonarqube` helper that runs a local SonarQube scan (Docker `sonarqube` container + `sonar-scanner`, token via env var, output under `tmp/` or `reports/`), documented in the README scripts section and `docs/repo-harness-guidance.md` alongside `scripts/security`.
+- [ ] Add tests for the dependency/complexity/coverage gates' behavior (content-check and redaction tests are covered by the content-aware guardrails plan).
 
 ## Email Report Follow-Ups
 
@@ -45,6 +43,11 @@
 
 - [ ] Add optional CC/BCC delivery fields for team and finance distribution.
 - [ ] Evaluate report retention destinations such as GitHub Releases, S3, or shared drives after export/output support exists.
+
+## Icebox (indefinitely deferred)
+
+- [ ] Local SonarQube helper (`scripts/sonarqube`): not planned — SonarCloud analysis runs in CI; add a local Docker + `sonar-scanner` wrapper only if an offline/local-scan need emerges.
+- [ ] Standalone `pip-audit` CI job in `security.yml`: not planned — `scripts/security` already runs `pip-audit` against locked `uv.lock` in the `Repository security checks` job and fails on findings; a separate job would duplicate it for naming/visibility only.
 
 ## Blocked, Indefinitely Deferred
 

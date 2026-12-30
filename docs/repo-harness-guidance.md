@@ -76,7 +76,7 @@ Make common actions deterministic:
 - `scripts/check`: run formatting check, lint/type checks if configured, tests, and a no-token CLI smoke test.
 - `scripts/format`: apply formatter only.
 - `scripts/smoke`: run commands that prove the package imports, the CLI starts, `--help` works, and auth failure messages remain clear.
-- `scripts/security`: run local security checks that do not require cloud-only GitHub features.
+- `scripts/security`: run repository security checks locally that do not require cloud-only GitHub features.
 - `scripts/docs-check`: check links, required docs, and README/CLI drift where practical.
 - CI should call the same scripts humans and agents call locally.
 
