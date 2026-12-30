@@ -81,7 +81,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 ### Allowlist policy
 
 - Allowlist entries are exact file path + rule ID entries with a short reason, never directory-wide exclusions or wildcards.
-- Unused/stale entries fail (or emit a hard error) so exceptions cannot accumulate silently.
+- Unused/stale entries fail against the **full git index**, not only the scanned subset: in both default and `--staged` modes, every entry's path must exist in the index and its current index blob must still match that entry's rule (the scanner reads only allowlisted blobs for this check in staged mode). A missing path or a blob that no longer triggers its rule is stale and fails, so exceptions cannot accumulate silently while unrelated staged commits still validate unchanged fixtures.
 - Only intentional fixtures, platform/path examples in tests/docs, and the guard's own documentation/fixtures qualify.
 
 ### Resource and failure handling
@@ -131,7 +131,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
   - every absolute-path pattern, clean prose/comments, exact allowlist cases, and stale/unknown allowlist entries;
   - generated JSON, CSV, XLSX, PDF, plain-text/email, and HTML email outputs from current fixtures and representative legacy-report supersets (including keys such as `git_lfs`, `insights`, `workflow_breakdown`, `copilot_premium`, `storage_summary`), including empty/minimal exports (`export_json.write({})`, `export_json.write({"username": "octocat"}, include_forecast=False)`, `export_json.write({"warnings": ["warning"]}, include_forecast=False)`, `export_json.write({"errors": {"copilot": "unavailable"}}, include_forecast=False)`, `export_csv.write({})`, minimal text/HTML bodies), embedded Markdown samples/wrapped HTML, and renamed extensions/binaries; add a schema-drift test asserting every top-level key produced by current and legacy report builders is in the JSON indicator set; verify source templates in `src/github_usage/email_report_html.py` and `email_report_text.py` stay clean and non-BOM Markdown/source examples of CSV headers do not match;
   - clean unrelated documents and non-report binaries passing;
-  - `--staged`/index-blob behavior in a temporary git repo: staged-only detection, clean working tree after staging sensitive content, deletions, renames, symlink/regular-file type changes (`T`), symlinks, unmerged-index failure, and ignoring unstaged changes;
+  - `--staged`/index-blob behavior in a temporary git repo: staged-only detection, clean working tree after staging sensitive content, deletions, renames, symlink/regular-file type changes (`T`), symlinks, unmerged-index failure, ignoring unstaged changes, and stale-allowlist validation against the full index (stage an unrelated file and confirm an unchanged allowlisted fixture remains valid; remove or change that fixture in the index and confirm the stale entry fails);
   - malformed/oversized report containers and missing dependencies failing closed.
 - [ ] Add per-format redaction tests matching the documented partial-redaction contract and **each writer's actual rendered sections**:
   - PDF through `export_report.export(..., redact_data=True, output_path=...)`: assert the cover shows `Username: [redacted-user]`, repo-keyed sections that PDF actually renders (e.g. Top Repos by Minutes/Cost, Artifact Storage, Release Assets) show `[redacted-repo]`, and numeric costs remain numeric. PDF has no warnings page, so do not assert `[redacted-amount]` for PDF.
