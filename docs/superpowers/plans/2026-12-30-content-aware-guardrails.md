@@ -51,7 +51,7 @@ Existing intentional occurrences (inventory as of 2026-12-30) to handle in Phase
 - Intentional `/tmp` usage in `scripts/check`, `scripts/coverage-check`, `scripts/smoke`, `tests/test_gui_reports.py`, `tests/test_export_pdf.py`, `tests/test_export_xlsx.py`, and the archived export-reports plan example.
 - Intentional Windows path fixture in `tests/test_windows_install_commands.py`.
 - Real machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` to replace with repo-relative links or generic examples.
-- Explicit exact-file allowlist entries (no `tests/fixtures/*` wildcard) for report-shaped test fixtures such as `tests/fixtures/export_report_data.json` and `tests/fixtures/email_report_data.json`, plus the archived complete sample report in `docs/superpowers/plans/archived/plan-email-report.md` if it matches the text detector.
+- Explicit exact-file allowlist entries (no `tests/fixtures/*` wildcard) for report-shaped test fixtures such as `tests/fixtures/export_report_data.json` and `tests/fixtures/email_report_data.json`. The archived `docs/superpowers/plans/archived/plan-email-report.md` contains a complete embedded plain-text sample report at lines 415-464 and **will** match the embedded text rule, so it requires an exact file+rule allowlist entry (making the entry used, not stale).
 
 ### Generated report content
 
@@ -59,12 +59,12 @@ Detect report shapes from **content and magic bytes**, not extensions, and handl
 
 | Format | Signals |
 |---|---|
-| JSON | Whole file parses as a JSON object containing report metadata (`username` and `period`, with `generated_at` or at least one report section key such as `actions`, `copilot`, `monthly_costs`, `repo_consumers`, `api_estimate`, `warnings`, `errors`, `forecast`, `sources`). Minimal exports still match. |
-| CSV | UTF-8 BOM and a `### Report Metadata ###` section header with `username`/`period`/`generated_at` rows (even when no later section is present). |
+| JSON | Whole file parses as a JSON object whose keys are within the known report schema set and include at least one report indicator: `forecast`, `username`, `period`, `generated_at`, `actions`, `copilot`, `monthly_costs`, `repo_consumers`, `artifact_storage`, `release_assets`, `key_insights`, `api_estimate`, `sources`, `warnings`, or `errors`. `export_json.write({})` produces `{"forecast": null}` by default and matches via `forecast`. Residual limitation: a zero-key `{}` exported with `include_forecast=False` is not content-distinguishable from any empty JSON object; the filename hook remains the backstop for that case. |
+| CSV | UTF-8 BOM and a `### Report Metadata ###` header (even with no metadata rows, as `export_csv.write({})` produces), or multiple known `### ... ###` report section headers. |
 | XLSX | ZIP magic bytes with `xl/workbook.xml`; report sheet names (`Metadata`, `Actions`, `Monthly Costs`, `Repos Minutes`, etc.) and any worksheet/shared-string cells are inspected with stdlib `zipfile`/XML, no `openpyxl` needed. Renamed `.xlsx` files still match. |
 | PDF | `%PDF-` magic bytes; text extracted with `pypdf` contains `GitHub Usage Report` plus cover metadata (`Username:`, `Period:`, or `Generated:`) and/or a report section heading. Renamed `.pdf` files still match. |
-| Plain-text email/text export | First non-empty line is `GitHub Usage Report for <value>` followed by `Generated:`/`Period: current month`, and/or report headings from the actual formatter (`Actions`, `Copilot Premium Requests`/`Copilot AI Credits`/`Copilot Usage`, `Git LFS`, `Monthly Cost Estimate`, `Actions Artifact Storage`, `Release Asset Inventory`, `Key Insights`, `Unavailable Data`, `REST API Usage`, `Sources`). Minimal output with no optional sections still matches. |
-| HTML email | Complete HTML document whose first non-whitespace content is `<!DOCTYPE html>`/`<html` and ends with `</html>`, with `<title>GitHub Usage Report</title>` and `<h1>GitHub Usage Report for ...</h1>`. This avoids matching the Python source templates in `src/github_usage/email_report_html.py`; test source files explicitly. |
+| Plain-text email/text export | Anywhere in the file (document start, Markdown prose/code block, or email text), a line matching `GitHub Usage Report for <value>` followed within a few lines by `Generated:` or `Period: current month`; report headings from the actual formatter (`Actions`, `Copilot Premium Requests`/`Copilot AI Credits`/`Copilot Usage`, `Git LFS`, `Monthly Cost Estimate`, `Actions Artifact Storage`, `Release Asset Inventory`, `Key Insights`, `Unavailable Data`, `REST API Usage`, `Sources`) reinforce it. Minimal output with no optional sections still matches via the title + Generated/Period lines. |
+| HTML email | An `<html ...> ... </html>` block anywhere in the file (complete document or wrapped/embedded in Markdown/prose, opaque doctype optional) whose content includes `<title>GitHub Usage Report</title>` and `<h1>GitHub Usage Report for <non-template value></h1>`. This catches pasted/wrapped HTML bodies while avoiding the Python source templates in `src/github_usage/email_report_html.py` (there, the `<h1>` literal sits outside the contiguous `<html>`/head and `</html>` tail constants); test both generated HTML and source templates explicitly. |
 
 Report artifacts are rejected whether redacted or unredacted: generated reports should not be committed in any form. Email bodies are rejected as full report output even though the product intentionally sends them unredacted to the owner.
 
@@ -73,9 +73,10 @@ Report artifacts are rejected whether redacted or unredacted: generated reports 
 Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git index blobs**, so a staged sensitive blob cannot hide behind a clean working tree:
 
 - Default: enumerate all index entries with `git ls-files -s -z` and read each blob by SHA (`git cat-file blob <sha>`), applying size caps before reading.
-- `--staged`: enumerate staged added/modified/renamed entries with `git diff --cached --name-only --diff-filter=ACMR -z` and read their index blobs. Deletions are skipped; renames scan the destination path. Untracked/unstaged working-tree edits are not scanned (this is a commit guard); optional explicit path arguments remain available for tests/tools.
+- `--staged`: enumerate staged added/modified/renamed/type-changed entries with `git diff --cached --name-only --diff-filter=ACMRT -z` and read their index blobs. `T` (type change, e.g. regular↔symlink) is required so a staged type change cannot introduce an uninspected sensitive blob. Deletions are skipped; renames scan the destination path. Untracked/unstaged working-tree edits are not scanned (this is a commit guard); optional explicit path arguments remain available for tests/tools.
+- Unmerged index entries (`git ls-files -u` non-empty) fail closed with a clear "resolve merge conflicts before scanning" error rather than silently picking a stage.
 - Symlinks (mode `120000`) are never followed; their link-target blob is scanned as text only.
-- Pre-commit runs the script with `pass_filenames: false` / `always_run: true` so the script controls staged-file discovery and deleted/renamed handling.
+- Pre-commit runs the script with `pass_filenames: false` / `always_run: true` so the script controls staged-file discovery and deleted/renamed/type-changed handling.
 
 ### Allowlist policy
 
@@ -102,7 +103,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 ## Phase 1 — Baseline cleanup and allowlist
 
 - [ ] Replace machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` with repo-relative links or generic examples.
-- [ ] Add the exact allowlist (e.g. `scripts/generated_content_allowlist.toml` or a clearly documented constant) for intentional `/tmp`/Windows fixtures, exact test fixture files, and the archived sample report, each with a reason and rule ID.
+- [ ] Add the exact allowlist (e.g. `scripts/generated_content_allowlist.toml` or a clearly documented constant) for intentional `/tmp`/Windows fixtures, exact test fixture files, and the archived `plan-email-report.md` embedded sample report, each with a reason and rule ID.
 - [ ] Confirm `src/github_usage/email_report_html.py` and other report formatter sources do not match structurally; do not allowlist source templates unless a structural rule genuinely cannot distinguish them.
 - [ ] Record the baseline inventory in tests so new unexplained paths or report artifacts fail while existing intentional cases remain documented.
 
@@ -128,15 +129,16 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 - [ ] Add `tests/test_check_generated_content.py` covering:
   - every absolute-path pattern, clean prose/comments, exact allowlist cases, and stale/unknown allowlist entries;
-  - generated JSON, CSV, XLSX, PDF, plain-text/email, and HTML email outputs from fixtures, including minimal outputs and renamed extensions/binaries; verify source templates in `src/github_usage/email_report_html.py` and `email_report_text.py` stay clean;
+  - generated JSON, CSV, XLSX, PDF, plain-text/email, and HTML email outputs from fixtures, including empty/minimal exports (`export_json.write({})`, `export_csv.write({})`, minimal text/HTML bodies), embedded Markdown samples/wrapped HTML, and renamed extensions/binaries; verify source templates in `src/github_usage/email_report_html.py` and `email_report_text.py` stay clean;
   - clean unrelated documents and non-report binaries passing;
-  - `--staged`/index-blob behavior in a temporary git repo: staged-only detection, clean working tree after staging sensitive content, deletions, renames, symlinks, and ignoring unstaged changes;
+  - `--staged`/index-blob behavior in a temporary git repo: staged-only detection, clean working tree after staging sensitive content, deletions, renames, symlink/regular-file type changes (`T`), symlinks, unmerged-index failure, and ignoring unstaged changes;
   - malformed/oversized report containers and missing dependencies failing closed.
-- [ ] Add redaction tests matching the documented partial-redaction contract:
-  - PDF export through `export_report.export(..., redact_data=True, output_path=...)`: assert the cover username is `[redacted-user]`, repo-keyed rows use `[redacted-repo]`, and dollar-formatted warning strings use `[redacted-amount]`; explicitly assert that numeric costs and embedded names/URLs are **not** anonymized (consistent with `redact.py`/`docs/reports.md`).
-  - Verify the same partial-redaction invariants across CSV/JSON/XLSX/text export paths and verify email bodies remain intentionally unredacted.
-  - Assert the scanner detects committed plain-text and HTML email bodies containing raw report content.
-- [ ] If a path fails to apply the documented redaction contract, fix it narrowly in `redact.py`/export orchestration with regression tests; do not broaden the redaction policy.
+- [ ] Add per-format redaction tests matching the documented partial-redaction contract and **each writer's actual rendered sections**:
+  - PDF through `export_report.export(..., redact_data=True, output_path=...)`: assert the cover shows `Username: [redacted-user]`, repo-keyed sections that PDF actually renders (e.g. Top Repos by Minutes/Cost, Artifact Storage, Release Assets) show `[redacted-repo]`, and numeric costs remain numeric. PDF has no warnings page, so do not assert `[redacted-amount]` for PDF.
+  - XLSX: assert the Metadata sheet emits `[redacted-user]` and repo-keyed sheets emit `[redacted-repo]`; numeric costs remain. XLSX has no warnings sheet, so do not assert `[redacted-amount]` for XLSX.
+  - JSON/CSV/structured text: assert markers for fields each format emits, including dollar-formatted warning strings where a warnings section exists; string-input text export follows `redact_text` (email and dollar amounts only). Explicitly assert fields documented as outside the partial redaction scope (numeric costs, embedded names/URLs) remain visible rather than expecting anonymization.
+  - Verify email bodies remain intentionally unredacted, and assert the scanner detects committed plain-text and HTML email bodies containing raw report content.
+- [ ] If a format fails to apply the documented redaction contract for fields it renders, fix it narrowly in `redact.py`/export orchestration with regression tests; do not broaden the redaction policy or add warnings to writers as part of this plan.
 
 ## Phase 5 — Documentation lifecycle and verification
 
