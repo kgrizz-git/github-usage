@@ -12,7 +12,7 @@
 
 Generated reports can contain account names, repository names, billing amounts, email addresses, and local filesystem paths. The current prevention has three gaps:
 
-1. **Filename-only hook.** `.pre-commit-config.yaml`'s `forbid-generated-reports` hook only rejects staged files matching `^github-usage-.*\.json$`. A report saved under another name, in another format (text, PDF, XLSX, CSV), or pasted into a document/email body is not detected.
+1. **Filename-only hook.** `.pre-commit-config.yaml`'s `forbid-generated-reports` hook only rejects staged files matching `^github-usage-.*\.json$`. A report saved under another name, in another format (text, PDF, XLSX, CSV), or pasted into a document as email/text/HTML prose is not detected.
 2. **Security script does not inspect content.** `scripts/security` runs Gitleaks, `pip-audit`, Bandit, and the temporary Pillow guard, but never checks committed/index content for report data or absolute local paths.
 3. **Redaction coverage is narrow and partial by design.** `redact.py` is applied to file exports, not email bodies (intentional: the owner receives the full report), and PDF redaction has not been explicitly verified end-to-end. The documented redaction contract is partial: it masks top-level username, `repo` key values, and dollar-formatted strings, but preserves numeric costs and embedded names/URLs. A committed email body or PDF export bypasses the filename hook entirely.
 
@@ -22,7 +22,7 @@ The repository already has intentional path examples/fixtures in scripts, tests,
 
 - Fail `scripts/security` (locally and in the `Security` workflow) when the **git index content that would be committed** contains:
   - absolute local paths (home directories, Windows drive paths, temp/var paths);
-  - a generated report artifact or full report output in JSON, CSV, XLSX, PDF, plain text/email, or HTML email form, independent of filename and extension (both redacted and unredacted artifacts).
+  - a generated report artifact or full report output in JSON, CSV, XLSX, PDF, plain text/email, or HTML email form, independent of filename and extension (both redacted and unredacted artifacts). JSON/CSV/XLSX/PDF detection targets whole indexed files/containers; prose/HTML report output is also detected when embedded inside other text files.
 - Keep false positives manageable through an explicit, reviewed allowlist for intentional examples and test fixtures; do not exclude whole directories or use wildcards.
 - Keep the check fast, deterministic, offline, and usable both locally and in CI.
 - Add regression tests for every detector plus redaction coverage for PDF and committed email bodies.
@@ -33,6 +33,7 @@ The repository already has intentional path examples/fixtures in scripts, tests,
 - Rewriting git history or removing already-published branches/reports.
 - Runtime blocking of terminal output or email delivery.
 - Broadening redaction to anonymize all embedded names/costs (a separate product decision if desired).
+- Detecting arbitrary JSON or CSV fragments pasted/concatenated inside prose or other files; standalone artifacts are covered file-wide by content/magic-byte classification, while only email/text/HTML report prose is matched when embedded in another file.
 - Replacing Gitleaks (secrets), CodeQL/SonarCloud (static analysis), or `pip-audit`.
 - A local SonarQube helper or a standalone `pip-audit` job (both recorded as iceboxed in `TO_DO.md`).
 
@@ -40,18 +41,21 @@ The repository already has intentional path examples/fixtures in scripts, tests,
 
 ### Local absolute paths
 
-Flag paths that identify a machine or local checkout, requiring at least one path segment after the root so prose mentioning a root name is not automatically flagged:
+Flag paths that identify a machine or local checkout, requiring at least one path segment after the root so prose mentioning a root name is not automatically flagged. Apply these rules to decoded text files **and** extracted text from PDF/XLSX content:
 
-- POSIX home paths: `/Users/<name>/...`, `/home/<name>/...`
-- Windows drive-letter paths: `X:\...` (including `file:///X:/...` forms)
-- Temp/var paths: `/tmp/...`, `/var/...`, `/private/var/...`
+- POSIX home paths: `/Users/<user>/<path>`, `/home/<user>/<path>`, `/root/<path>`
+- Windows drive-letter paths: `<drive>:\<path>` and forward-slash `<drive>:/<path>` forms (including `file:///<drive>/<path>`)
+- Temp/var paths: `/tmp/<entry>`, `/var/<entry>`, `/private/tmp/<entry>`, `/private/var/<entry>`
+- Exclude matches inside URL tokens (e.g. a token containing `://` before the path) so URL path segments such as `https://host/tmp/...` do not false-positive.
 
 Existing intentional occurrences (inventory as of 2026-12-30) to handle in Phase 1:
 
-- Intentional `/tmp` usage in `scripts/check`, `scripts/coverage-check`, `scripts/smoke`, `tests/test_gui_reports.py`, `tests/test_export_pdf.py`, `tests/test_export_xlsx.py`, and the archived export-reports plan example.
+- Intentional `/tmp/<entry>` usage in `scripts/check`, `scripts/coverage-check`, `scripts/smoke`, `tests/test_gui_reports.py`, `tests/test_export_pdf.py`, `tests/test_export_xlsx.py`, and the archived export-reports plan example.
 - Intentional Windows path fixture in `tests/test_windows_install_commands.py`.
 - Real machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` to replace with repo-relative links or generic examples.
+- Pattern examples in this plan and `TO_DO.md` use placeholder notation (`<user>`, `<path>`, `<entry>`, `<drive>`) so they do not match the detector; keep placeholders non-matching when editing docs.
 - Explicit exact-file allowlist entries (no `tests/fixtures/*` wildcard) for report-shaped test fixtures such as `tests/fixtures/export_report_data.json` and `tests/fixtures/email_report_data.json`. The archived `docs/superpowers/plans/archived/plan-email-report.md` contains a complete embedded plain-text sample report at lines 415-464 and **will** match the embedded text rule, so it requires an exact file+rule allowlist entry (making the entry used, not stale).
+- **Self-scan requirement:** the clean-tree check must pass on the scanner script itself, the allowlist file, its tests, and docs/plans/`TO_DO.md`/`CHANGELOG.md`. Detector signatures in the scanner/tests must be written so they do not self-match (or be covered by exact allowlist entries with reasons, never whole-file/directory exemptions).
 
 ### Generated report content
 
@@ -61,7 +65,7 @@ Detect report shapes from **content and magic bytes**, not extensions, and handl
 |---|---|
 | JSON | Whole file parses as a JSON object; flag when it has the export-wrapper `forecast` key, **or** a report metadata pair (`username` with `period` or `generated_at`), **or** at least two keys from the complete current + legacy report top-level key set (`username`, `period`, `generated_at`, `warnings`, `errors`, `actions`, `copilot`, `git_lfs`, `monthly_costs`, `repo_consumers`, `workflow_breakdown`, `artifact_storage`, `release_assets`, `api_estimate`, `insights`, `copilot_premium`, `copilot_billing`, `lfs_billing`, `storage_summary`, `sources`, `forecast`, `account`, `rate_limits`, `repo_actions`, `actions_os_breakdown`, `billing_history`, `storage_analysis`), **or** any single report-schema key with a non-null/non-empty payload (non-empty string/list/dict or scalar number/bool) — covering all report keys, including `username`, `warnings`, `errors`, `actions`, `copilot`, `repo_consumers`, etc. This deliberately treats renamed minimal exports such as `{"username": "octocat"}`, `{"actions": {"minutes": 1250.0}}`, `{"copilot": {"total_requests": 42.0}}`, and `{"repo_consumers": {"by_minutes": [{"repo": "octocat/api"}]}}` as report signals. Ordinary JSON configs with unrelated keys pass; if a legitimate config file collides with report keys, it requires an **exact reviewed allowlist exception** (path + rule + content hash + count), which suppresses only that file/content. `export_json.write({})` produces `{"forecast": null}` and matches via `forecast`. Residual limitation: zero-key `{}` and report keys whose values are `null`/empty containers/empty strings (e.g. `{"warnings": []}`, `{"errors": {}}`, `{"username": ""}`) carry no report content and rely on the filename backstop. |
 | CSV | **Both alternatives require a leading UTF-8 BOM**: BOM + `### Report Metadata ###` header (even with no metadata rows, as `export_csv.write({})` produces), or BOM + at least two known `### ... ###` report section headers. The BOM requirement prevents matching Markdown/code examples of section headers. |
-| XLSX | ZIP magic bytes with `xl/workbook.xml`; report sheet names (`Metadata`, `Actions`, `Monthly Costs`, `Repos Minutes`, etc.) and any worksheet/shared-string cells are inspected with stdlib `zipfile`/XML, no `openpyxl` needed. Renamed `.xlsx` files still match. |
+| XLSX | ZIP magic bytes with `xl/workbook.xml`; flag when workbook sheet/cell signals match the report shape: a `Metadata` sheet containing report metadata labels/rows (`Username`, `Period`, `Generated At`) **plus** at least one report-distinctive sheet (`Monthly Costs`, `Repos Minutes`, `Repos Cost`, `SKU Breakdown`, `By Model`, `Forecast`, etc.), or at least three report-distinctive sheet names with matching report cell labels. Common names like `Metadata`/`Actions` alone are not sufficient. Inspect all worksheet/shared-string cells (including inline strings) for report content and absolute paths using stdlib `zipfile`/XML; no `openpyxl` needed. Renamed `.xlsx` files still match. |
 | PDF | `%PDF-` magic bytes; text extracted with `pypdf` contains `GitHub Usage Report` plus cover metadata (`Username:`, `Period:`, or `Generated:`) and/or a report section heading. Renamed `.pdf` files still match. |
 | Plain-text email/text export | **Line-anchored, non-template matching** anywhere in the file (document start, Markdown prose/code block, or email text): a trimmed line whose full content matches `GitHub Usage Report for <value>` (anchored `^...$`, value must not be a format template such as Python f-string syntax with `f"` prefix or `{...}` placeholders), followed within 3 lines by a trimmed line starting `Generated:` or equal to `Period: current month`. Report headings from the actual formatter (`Actions`, `Copilot Premium Requests`/`Copilot AI Credits`/`Copilot Usage`, `Git LFS`, `Monthly Cost Estimate`, `Actions Artifact Storage`, `Release Asset Inventory`, `Key Insights`, `Unavailable Data`, `REST API Usage`, `Sources`) reinforce it. The anchored full-line rule does not match source templates such as `email_report_text.py:427` (`f"GitHub Usage Report for ..."`); add both source files to clean-tree tests. |
 | HTML email | An `<html ...> ... </html>` block anywhere in the file (complete document or wrapped/embedded in Markdown/prose, opaque doctype optional) whose content includes a real `<title>GitHub Usage Report</title>` element and `<h1>GitHub Usage Report for <non-template value></h1>` (reject `{...}`/`f"` Python template values). This catches pasted/wrapped HTML bodies while avoiding the Python source templates in `src/github_usage/email_report_html.py` (there, the `<h1>` literal sits outside the contiguous `<html>`/head and `</html>` tail constants); test both generated HTML and both source templates explicitly. |
@@ -72,7 +76,7 @@ Report artifacts are rejected whether redacted or unredacted: generated reports 
 
 Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git index blobs**, so a staged sensitive blob cannot hide behind a clean working tree:
 
-- Default: enumerate all index entries with `git ls-files -s -z` and read each blob by SHA (`git cat-file blob <sha>`), applying size caps before reading.
+- Default: enumerate all index entries with `git ls-files -s -z` and read each blob by SHA (using `git cat-file --batch` or equivalent for efficiency), applying size caps before reading. Gitlink entries (mode `160000`) are recorded as opaque pointers and not followed/scanned as files.
 - `--staged`: enumerate staged added/modified/renamed/type-changed entries with `git diff --cached --name-only --diff-filter=ACMRT -z` and read their index blobs. `T` (type change, e.g. regular↔symlink) is required so a staged type change cannot introduce an uninspected sensitive blob. Deletions are skipped; renames scan the destination path. Untracked/unstaged working-tree edits are not scanned (this is a commit guard); optional explicit path arguments remain available for tests/tools.
 - **Full-index filename backstop in every mode:** both default and `--staged` modes always check the path-aware, single-segment-basename filename rule `(^|/)github-usage-[^/]*\.json$` against **all repo-relative index paths** (`git ls-files -s -z`), so root-level and nested default paths such as `reports/github-usage-<username>-<date>.json` fail even when the index is clean or when only unrelated files are staged, while directory-collision paths such as `github-usage-config/settings.json` and `reports/github-usage-old/data.json` do not match. Tests cover root/nested positive paths and directory-collision negative paths.
 - **Pre-commit and `--all-files`:** the hook invokes `scripts/check-generated-content --pre-commit` and lets pre-commit pass filenames (`pass_filenames: true`, no file filter). If every supplied filename is in the staged change set, the wrapper runs staged mode; otherwise (for example `pre-commit run --all-files` or explicit `--files`) it runs full-index mode so already-tracked files are content-scanned too. Both modes preserve filename and content checks; deleted supplied paths are skipped and renames/type changes follow the rules above.
@@ -81,9 +85,14 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 ### Allowlist policy
 
-- Allowlist entries are exact `path` + `rule` + **approved-content hash and exact count** entries with a short reason, never directory-wide exclusions or wildcards. The hash covers the normalized matched line(s)/block (line-number-independent); the count records exactly how many such matches are approved (default 1).
+- Allowlist entries are exact `path` + `rule` + **approved-content hash and exact count** entries with a short reason, never directory-wide exclusions or wildcards. Rule IDs and canonical match spans are fixed in the scanner:
+  - `abs-path`: one match per source line containing one or more matched paths; canonical span is the trimmed line; content hash = SHA-256 of newline-normalized UTF-8 line (no line number); count = approved number of matching lines with that hash in the file.
+  - `generated-filename`: one match per matching repo-relative path; hash = SHA-256 of the path string; count = 1.
+  - `report-json`, `report-csv`, `report-xlsx`, `report-pdf`: one whole-file match; hash = SHA-256 of raw index blob bytes; count = 1.
+  - `report-text`, `report-html`: one match per detected embedded report block; canonical span is the matched title/heading start through the end of that contiguous matched report block (defined deterministically in the scanner); hash = SHA-256 of the newline-normalized block text; count = approved occurrences in the file.
 - An entry suppresses only matches with the same path, rule ID, and content hash, up to its approved count. Any additional or different match under the same rule in that file fails, and changing the file's approved content invalidates the hash instead of silently allowing the new content.
-- Unused/stale entries fail against the **full git index**, not only the scanned subset: in both default and `--staged` modes, re-evaluate each entry's index blob and rule and require exactly the recorded match count/content hash (the scanner reads only allowlisted blobs for this validation in staged mode). A missing path, changed hash, or different count is stale and fails, so exceptions cannot accumulate silently while unrelated staged commits still validate unchanged fixtures.
+- **Allowlist/config source:** git modes (default, `--staged`, `--pre-commit`) read the allowlist (and any scanner config) from the **git index blob**, never the working tree. An unstaged allowlist edit cannot suppress a staged finding; a staged allowlist change applies atomically with that index state and is checked by CI. Missing/untracked/unreadable allowlist fails closed; explicit test-only allowlist files require a test-mode flag that normal CLI/CI paths cannot select.
+- Unused/stale entries fail against the **full git index**, not only the scanned subset: in both default and `--staged` modes, re-evaluate each entry's index blob and rule using the same canonical span/hash and require exactly the recorded match count. A missing path, changed hash, or different count is stale and fails, so exceptions cannot accumulate silently while unrelated staged commits still validate unchanged fixtures.
 - Eligible categories: intentional fixtures, platform/path examples in tests/docs, the guard's own documentation/fixtures, and reviewed legitimate checked-in config files whose keys/values collide with report heuristics (with explicit justification and exact hash+count so only that file/content is exempt).
 
 ### Resource and failure handling
@@ -104,7 +113,8 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 ## Phase 1 — Baseline cleanup and allowlist
 
-- [ ] Replace machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` with repo-relative links or generic examples.
+- [ ] Replace machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` with repo-relative links or generic examples; reword any path-pattern examples in docs/plans to non-matching placeholders.
+- [ ] Ensure the scanner source, allowlist, and tests are self-scan clean (no detector-signature self-matches or exact reviewed entries only), and include them in the clean-tree test.
 - [ ] Add the exact allowlist (e.g. `scripts/generated_content_allowlist.toml` or a clearly documented constant) for intentional `/tmp`/Windows fixtures, exact test fixture files, and the archived `plan-email-report.md` embedded sample report, each with a reason, rule ID, approved-content hash, and exact count (default 1).
 - [ ] Confirm `src/github_usage/email_report_html.py` and other report formatter sources do not match structurally; do not allowlist source templates unless a structural rule genuinely cannot distinguish them.
 - [ ] Record the baseline inventory in tests so new unexplained paths or report artifacts fail while existing intentional cases remain documented.
@@ -114,7 +124,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 - [ ] Implement `scripts/check-generated-content` with:
   - git index blob discovery, full-index filename rule in every mode, `--staged`/`--pre-commit` mode handling as defined above (deletions, renames, type changes, symlinks, unmerged index, optional explicit paths);
   - UTF-8/text handling, magic-byte report-container detection independent of extension, and resource caps;
-  - absolute-path rules, report-shape detectors (including minimal outputs), hash+count allowlist enforcement with full-index stale validation, and deterministic error output.
+  - absolute-path rules (including PDF extracted text and URL-token exclusion), report-shape detectors (including minimal outputs and XLSX sheet+cell shape), fixed rule IDs/canonical spans, index-sourced allowlist/config loading, hash+count allowlist enforcement with full-index stale validation, and deterministic error output.
 - [ ] Inspect XLSX worksheets/shared strings for paths/report content in addition to sheet names; inspect PDF text via `pypdf` within bounded limits.
 - [ ] Keep helper functions focused and typed; add docstrings where functions are non-trivial.
 - [ ] Make failures fail closed (including missing `pypdf`, unreadable/oversized report containers, malformed allowlist).
@@ -130,10 +140,12 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 ## Phase 4 — Tests and redaction coverage
 
 - [ ] Add `tests/test_check_generated_content.py` covering:
-  - every absolute-path pattern, clean prose/comments, exact allowlist cases (approved hash+count suppresses only those exact matches; an extra same-rule match in the same file fails; changed content invalidates the hash), and stale/unknown allowlist entries;
+  - every absolute-path pattern (including `/root/...`, `/private/tmp/...`, both Windows slash styles, URL-token `https://host/tmp/...` exclusion, and paths inside extracted PDF text), clean prose/comments, exact allowlist cases (approved hash+count suppresses only those exact matches; an extra same-rule match in the same file fails; changed content invalidates the hash), and stale/unknown allowlist entries;
+  - allowlist/config index-source safety: an unstaged allowlist edit cannot suppress a staged finding, while a staged allowlist change applies atomically; missing/untracked allowlist fails closed;
   - generated JSON, CSV, XLSX, PDF, plain-text/email, and HTML email outputs from current fixtures and representative legacy-report supersets (including keys such as `git_lfs`, `insights`, `workflow_breakdown`, `copilot_premium`, `storage_summary`), including empty/minimal exports (`export_json.write({})`, `export_json.write({"username": "octocat"}, include_forecast=False)`, `export_json.write({"warnings": ["Current monthly net cost is $31.42"]}, include_forecast=False)`, `export_json.write({"errors": {"actions": "octocat/api unavailable"}}, include_forecast=False)`, `export_json.write({"actions": {"minutes": 1250.0}}, include_forecast=False)`, `export_json.write({"copilot": {"total_requests": 42.0}}, include_forecast=False)`, `export_json.write({"repo_consumers": {"by_minutes": [{"repo": "octocat/api"}]}}, include_forecast=False)`, `export_csv.write({})`, minimal text/HTML bodies), embedded Markdown samples/wrapped HTML, and renamed extensions/binaries; add a schema-drift test asserting every top-level key produced by current and legacy report builders is in the JSON key set and that each single-key non-empty export is detected; add negative tests for unrelated ordinary configs (e.g. `{"name": "pkg", "version": "1.0"}`) and tests that a legitimate config colliding with report keys passes only through an exact reviewed allowlist entry (and fails again if its content/hash changes); verify source templates in `src/github_usage/email_report_html.py` and `email_report_text.py` stay clean and non-BOM Markdown/source examples of CSV headers do not match;
-  - clean unrelated documents and non-report binaries passing;
-  - `--staged`/index-blob behavior in a temporary git repo: staged-only detection, clean working tree after staging sensitive content, deletions, renames, symlink/regular-file type changes (`T`), symlinks, unmerged-index failure, ignoring unstaged changes, full-index filename backstop flagging an existing tracked root `github-usage-*.json` and nested `reports/github-usage-<username>-<date>.json` even with a clean index while not matching directory collisions `github-usage-config/settings.json` or `reports/github-usage-old/data.json`, `--pre-commit` selecting staged vs full-index mode (including `--all-files` catching an already-tracked report), and stale-allowlist validation against the full index (stage an unrelated file and confirm an unchanged allowlisted fixture remains valid; remove or change that fixture in the index and confirm the stale entry fails);
+  - clean unrelated documents and non-report binaries passing (including a workbook with common `Metadata`/`Actions` sheets but not the report sheet+cell shape); CSV BOM-stripped exports documented as a residual limitation because `export_csv.write` always emits BOM;
+  - clean-tree self-scan passing over the scanner script, allowlist, tests, docs/plans, `TO_DO.md`, and `CHANGELOG.md`;
+  - `--staged`/index-blob behavior in a temporary git repo: staged-only detection, clean working tree after staging sensitive content, deletions, renames, symlink/regular-file type changes (`T`), symlinks, gitlinks (`160000`) recorded without following, unmerged-index failure, ignoring unstaged changes, full-index filename backstop flagging an existing tracked root `github-usage-*.json` and nested `reports/github-usage-<username>-<date>.json` even with a clean index while not matching directory collisions `github-usage-config/settings.json` or `reports/github-usage-old/data.json`, `--pre-commit` selecting staged vs full-index mode (including `--all-files` catching an already-tracked report), and stale-allowlist validation against the full index (stage an unrelated file and confirm an unchanged allowlisted fixture remains valid; remove or change that fixture in the index and confirm the stale entry fails);
   - malformed/oversized report containers and missing dependencies failing closed.
 - [ ] Add per-format redaction tests matching the documented partial-redaction contract and **each writer's actual rendered sections**:
   - PDF through `export_report.export(..., redact_data=True, output_path=...)`: assert the cover shows `Username: [redacted-user]`, repo-keyed sections that PDF actually renders (e.g. Top Repos by Minutes/Cost, Artifact Storage, Release Assets) show `[redacted-repo]`, and numeric costs remain numeric. PDF has no warnings page, so do not assert `[redacted-amount]` for PDF.
@@ -148,7 +160,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 - [ ] Update the `TO_DO.md` guardrails bullet to say generated report output is blocked whether redacted or unredacted; remove it when implemented and retain the remaining gate-test item with a note if still open.
 - [ ] Mark this plan `> **Status:** COMPLETE`, prepend dated `**Done:**` notes, and move it to `docs/superpowers/plans/archived/` in the same change set.
 - [ ] Run `scripts/security`, `scripts/check`, `scripts/docs-check`, `pre-commit run --all-files` (or equivalent hooks), and `git diff --check`.
-- [ ] Negative/manual checks: stage a synthetic report/email/absolute-path file in a scratch checkout (with a clean working tree) and confirm the guard blocks it; confirm a clean tree passes.
+- [ ] Negative/manual checks: stage a synthetic report/email/absolute-path file in a scratch checkout (with a clean working tree) and confirm the guard blocks it; confirm a clean tree (including scanner/allowlist/tests/docs self-scan) passes.
 
 ## Implementation order
 
@@ -158,7 +170,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 ## Verification
 
-- [ ] `scripts/security` fails on synthetic index content containing absolute paths and generated report outputs in every supported format (including renamed binaries and minimal outputs), and passes on the clean repository.
+- [ ] `scripts/security` fails on synthetic index content containing absolute paths and generated report outputs in every supported format (including renamed binaries and minimal outputs), and passes on the clean repository (self-scan included).
 - [ ] Existing intentional fixtures/examples pass only through exact allowlist entries with reasons; source templates do not need allowlisting.
 - [ ] `scripts/check`, `scripts/docs-check`, pre-commit hooks, and `git diff --check` pass.
 - [ ] No tokens, generated reports, or machine-specific paths added; report export/email behavior otherwise unchanged.
