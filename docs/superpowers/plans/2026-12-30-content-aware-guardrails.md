@@ -84,7 +84,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 - Allowlist entries are exact `path` + `rule` + **approved-content hash and exact count** entries with a short reason, never directory-wide exclusions or wildcards. The hash covers the normalized matched line(s)/block (line-number-independent); the count records exactly how many such matches are approved (default 1).
 - An entry suppresses only matches with the same path, rule ID, and content hash, up to its approved count. Any additional or different match under the same rule in that file fails, and changing the file's approved content invalidates the hash instead of silently allowing the new content.
 - Unused/stale entries fail against the **full git index**, not only the scanned subset: in both default and `--staged` modes, re-evaluate each entry's index blob and rule and require exactly the recorded match count/content hash (the scanner reads only allowlisted blobs for this validation in staged mode). A missing path, changed hash, or different count is stale and fails, so exceptions cannot accumulate silently while unrelated staged commits still validate unchanged fixtures.
-- Only intentional fixtures, platform/path examples in tests/docs, and the guard's own documentation/fixtures qualify.
+- Eligible categories: intentional fixtures, platform/path examples in tests/docs, the guard's own documentation/fixtures, and reviewed legitimate checked-in config files whose keys/values collide with report heuristics (with explicit justification and exact hash+count so only that file/content is exempt).
 
 ### Resource and failure handling
 
