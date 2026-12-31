@@ -41,6 +41,7 @@ This project follows the structure from Keep a Changelog and intends to use Sema
 
 ### Changed
 
+- **`Security` workflow job name:** renamed the `local-security` / `Local security checks` job to `repository-security` / `Repository security checks`; the job runs in GitHub Actions, while the same `scripts/security` command also runs locally.
 - **Setup help lists the full token permissions:** the interactive secrets help and the `GH_USAGE_TOKEN` description now match `docs/setup.md` — fine-grained tokens need `Metadata: Read-only`, `Actions: Read-only`, `Contents: Read-only` for release inventory, and the account permission `Plan: Read-only`, with all repositories selected for account-wide coverage; classic tokens need `repo` + `user`. The old text omitted Actions, Contents, the repository selection step, and `user` for classic tokens, so following it produced `skipped (403 …)` repos in artifact storage and workflow breakdown.
 - **Email report repo cap in GitHub Actions:** raised the scheduled workflow's `--max-repos` from 50 to 100 so repo-level sections cover more of the account (aligning with the CLI/config default). Repos beyond the previous cap were excluded from the private/public Actions split and top-repository rankings; the cap still applies above 100 repos, and repo-level sections now make roughly twice as many REST calls (about 210 of the 5,000/hr core quota with consumers + artifact storage).
 - **Shorter README:** focused the landing page on getting started and scheduled delivery; moved setup, email configuration, report/export reference, runs/drift, and development details into linked user guides under `docs/`.
@@ -207,6 +208,11 @@ This project follows the structure from Keep a Changelog and intends to use Sema
 - **Safe Exit Codes:** Added helper to handle non-numeric `SystemExit` codes gracefully.
 - Split the legacy interactive report implementation into focused auth, API, billing, storage, and report-section modules while preserving `github_usage.legacy` compatibility imports.
 - **`legacy_report.main()`** now accepts keyword-only parameters (`export`, `output`, `no_interactive`, `month`, `dry_run`) with defaults that preserve existing behavior, and returns the resolved username. The CLI is responsible for calling `build_report_data()` and `export_report.export()` to avoid duplicating API calls.
+
+### Deferred
+
+- Local SonarQube helper (`scripts/sonarqube`): not planned; SonarCloud analysis runs in CI (iceboxed in `TO_DO.md`).
+- Standalone `pip-audit` CI job: not planned; `scripts/security` already runs `pip-audit` against `uv.lock` in the `Security` workflow (iceboxed in `TO_DO.md`).
 
 ## [0.1.0] - 2026-06-14
 

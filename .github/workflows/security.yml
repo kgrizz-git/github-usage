@@ -12,8 +12,8 @@ permissions:
   pull-requests: read
 
 jobs:
-  local-security:
-    name: Local security checks
+  repository-security:
+    name: Repository security checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
