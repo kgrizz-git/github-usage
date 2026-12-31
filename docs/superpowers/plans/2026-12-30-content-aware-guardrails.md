@@ -116,7 +116,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 - [ ] Replace machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` with repo-relative links or generic examples; reword any path-pattern examples in docs/plans to non-matching placeholders.
 - [ ] Ensure the scanner source, allowlist, and tests are self-scan clean (no detector-signature self-matches or exact reviewed entries only), and include them in the clean-tree test.
-- [ ] Add the exact allowlist (e.g. `scripts/generated_content_allowlist.toml` or a clearly documented constant) for intentional `/tmp`/Windows fixtures, exact test fixture files, and the archived `plan-email-report.md` embedded sample report, each with a reason, rule ID, approved-content hash, and exact count (default 1).
+- [ ] Add the exact checked-in allowlist file (`scripts/generated_content_allowlist.toml`, read from the git index per policy above) for intentional `/tmp`/Windows fixtures, exact test fixture files, and the archived `plan-email-report.md` embedded sample report, each with a reason, rule ID, approved-content hash, and exact count (default 1).
 - [ ] Confirm `src/github_usage/email_report_html.py` and other report formatter sources do not match structurally; do not allowlist source templates unless a structural rule genuinely cannot distinguish them.
 - [ ] Record the baseline inventory in tests so new unexplained paths or report artifacts fail while existing intentional cases remain documented.
 
