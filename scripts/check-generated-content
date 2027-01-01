@@ -13,6 +13,8 @@ import contextlib
 import hashlib
 import io
 import json
+import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -38,7 +40,7 @@ MAX_PDF_PAGES = 200
 MAX_PDF_TEXT_BYTES = 2 * 1024 * 1024
 
 FILENAME_RE = re.compile(r"(^|/)github-usage-[^/]*\.json$")
-URL_TOKEN_RE = re.compile(r"[a-z][a-z0-9+.-]*://\S+")
+URL_TOKEN_RE = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 WINDOWS_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
 TEXT_TITLE_RE = re.compile(r"^GitHub Usage Report for (.+)$")
 HTML_BLOCK_RE = re.compile(r"<html[^>]*>.*?</html>", re.DOTALL)
@@ -287,10 +289,19 @@ def parse_allowlist(data):
             raise ScanError(f"allowlist entry has invalid count: {count!r}")
         if not isinstance(reason, str) or not reason:
             raise ScanError("allowlist entry has invalid reason")
+        if rule == "generated-filename" and count != 1:
+            raise ScanError(f"allowlist entry for {path}: generated-filename count must be 1")
+        key = (path, rule, digest)
+        if any(entry_key(entry) == key for entry in entries):
+            raise ScanError(f"duplicate allowlist entry for {path}: rule {rule} hash {digest[:12]}")
         entries.append(
             {"path": path, "rule": rule, "hash": digest, "count": count, "reason": reason}
         )
     return entries
+
+
+def entry_key(entry):
+    return (entry["path"], entry["rule"], entry["hash"])
 
 
 def load_allowlist_index():
@@ -328,7 +339,7 @@ def strip_url_tokens(text):
 
     def repl(match):
         scheme = match.group(0).split("://", 1)[0]
-        if scheme == "file":
+        if scheme.lower() == "file":
             return match.group(0)
         return ""
 
@@ -391,7 +402,7 @@ def is_nonempty_payload(value):
 def detect_json(data):
     """Detect report-json: whole-file JSON object matching the report shape."""
     try:
-        obj = json.loads(data.decode("utf-8"))
+        obj = json.loads(data.decode("utf-8-sig"))
     except Exception:
         return False
     if not isinstance(obj, dict):
@@ -551,14 +562,57 @@ def extract_xlsx(data):
             _xlsx_fail(f"malformed xl/sharedStrings.xml: {exc}")
         for si in ss_root.iter(f"{ns}si"):
             shared.append("".join(node.text or "" for node in si.iter(f"{ns}t")))
-    ws_names = sorted(name for name in names if XLSX_SHEET_RE.match(name))
+    # Map workbook sheet names to their worksheet parts via xl/_rels/workbook.xml.rels
+    # so cells are attributed to the correct sheet regardless of file naming order.
+    sheet_part_by_name = {}
+    try:
+        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+    except KeyError:
+        rels_root = None
+    except Exception as exc:
+        _xlsx_fail(f"malformed xl/_rels/workbook.xml.rels: {exc}")
+    rels_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    pkg_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+    part_by_id = {}
+    if rels_root is not None:
+        for rel in rels_root.iter(f"{pkg_ns}Relationship"):
+            rid = rel.get("Id")
+            target = rel.get("Target")
+            if not rid or not target:
+                continue
+            if target.startswith("/"):
+                resolved = target.lstrip("/")
+            else:
+                resolved = posixpath.normpath(posixpath.join("xl", target))
+            part_by_id[rid] = resolved
+    sheet_part_by_name = {}
+    rid_ns = rels_ns + "id"
+    for sheet in wb_root.iter(f"{ns}sheet"):
+        name = sheet.get("name")
+        rid = sheet.get(rid_ns) or sheet.get("r:id")
+        if rid is None:
+            for key, value in sheet.attrib.items():
+                if key.endswith("}id") or key == "id":
+                    rid = value
+                    break
+        target = part_by_id.get(rid) if rid else None
+        if name and target:
+            sheet_part_by_name[name] = target
     cell_lines_by_sheet = {}
     all_cell_lines = []
-    for idx, ws in enumerate(ws_names):
+    for sheet_name in sheet_names:
+        part = sheet_part_by_name.get(sheet_name)
+        if part is None:
+            # Fall back to name-order alignment (rarely needed).
+            idx = sheet_names.index(sheet_name)
+            candidates = sorted(name for name in names if XLSX_SHEET_RE.match(name))
+            part = candidates[idx] if idx < len(candidates) else None
+        if part is None or part not in names:
+            continue
         try:
-            root = ET.fromstring(zf.read(ws))
+            root = ET.fromstring(zf.read(part))
         except Exception as exc:
-            _xlsx_fail(f"malformed {ws}: {exc}")
+            _xlsx_fail(f"malformed {part}: {exc}")
         lines = []
         for cell in root.iter(f"{ns}c"):
             ctype = cell.get("t")
@@ -575,8 +629,7 @@ def extract_xlsx(data):
                 v = cell.find(f"{ns}v")
                 if v is not None and v.text is not None:
                     lines.append(v.text)
-        if idx < len(sheet_names):
-            cell_lines_by_sheet[sheet_names[idx]] = lines
+        cell_lines_by_sheet[sheet_name] = lines
         all_cell_lines.extend(lines)
     metadata_ok = False
     for name, lines in cell_lines_by_sheet.items():
@@ -736,9 +789,72 @@ def index_map(entries):
 
 
 def load_index_blobs(entries):
-    """Return {sha: bytes} for all non-gitlink index blobs."""
+    """Return (blobs, oversized) for non-gitlink index blobs.
+
+    Size caps are applied BEFORE reading: blobs larger than MAX_FILE_BYTES are
+    never loaded into memory. `oversized` maps their sha to size; callers peek
+    only the first bytes to classify container magic and fail closed on
+    oversized PDF/ZIP containers while skipping other oversized files.
+    """
     shas = [sha for mode, sha, _path in entries if mode != "160000"]
-    return read_blobs(shas)
+    sizes = git_blob_sizes(shas)
+    oversized = {
+        sha: size for sha, size in sizes.items() if size is not None and size > MAX_FILE_BYTES
+    }
+    kept = [sha for sha in shas if sha not in oversized]
+    return read_blobs(kept), oversized
+
+
+def git_blob_prefix(sha, count=8):
+    """Read only the first `count` bytes of a blob without full allocation."""
+    proc = subprocess.Popen(
+        ["git", "cat-file", "blob", sha],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        return proc.stdout.read(count) if proc.stdout else b""
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def handle_oversized(path, sha, oversized_sizes):
+    """Fail closed on oversized report containers; skip/note other huge files."""
+    prefix = git_blob_prefix(sha)
+    if prefix[:4] == b"PK\x03\x04" or prefix[:5] == b"%PDF-":
+        raise ScanError(
+            f"{path}: oversized report container "
+            f"({oversized_sizes[sha]} bytes > {MAX_FILE_BYTES}); inspect manually"
+        )
+    print(
+        f"note: skipping oversized file {path} ({oversized_sizes[sha]} bytes > {MAX_FILE_BYTES})",
+        file=sys.stderr,
+    )
+
+
+def git_blob_sizes(shas):
+    """Return {sha: size} via a single cat-file --batch-check pass."""
+    if not shas:
+        return {}
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch-check"],
+        input=("\n".join(shas) + "\n").encode("utf-8"),
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise ScanError(
+            "git cat-file --batch-check failed: " + proc.stderr.decode("utf-8", "replace").strip()
+        )
+    sizes = {}
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "blob":
+            try:
+                sizes[parts[0]] = int(parts[2])
+            except ValueError:
+                sizes[parts[0]] = None
+    return sizes
 
 
 def apply_allowlist(matches, allowlist):
@@ -762,9 +878,10 @@ def apply_allowlist(matches, allowlist):
     return unsuppressed
 
 
-def validate_allowlist(entries, index_paths, blob_map, path_modes):
+def validate_allowlist(entries, index_paths, blob_map, path_modes, oversized=None):
     """Re-evaluate every allowlist entry against the full index."""
     index_path_set = set(index_paths)
+    oversized = oversized or {}
     for entry in entries:
         path = entry["path"]
         if path not in index_path_set:
@@ -784,6 +901,8 @@ def validate_allowlist(entries, index_paths, blob_map, path_modes):
         if mode == "160000":
             raise ScanError(f"stale allowlist entry: gitlink has no blob: {path}")
         sha = path_modes.get(path, ("", ""))[1]
+        if sha in oversized:
+            raise ScanError(f"allowlist entry exceeds size cap and cannot be validated: {path}")
         data = blob_map.get(sha)
         if data is None:
             raise ScanError(f"stale allowlist entry: index blob missing for {path}")
@@ -823,6 +942,26 @@ def run_file_paths(paths):
     matches = []
     for path in paths:
         try:
+            size = os.path.getsize(path)
+        except OSError as exc:
+            raise ScanError(f"cannot read {path}: {exc}") from exc
+        if size > MAX_FILE_BYTES:
+            try:
+                with open(path, "rb") as handle:
+                    prefix = handle.read(8)
+            except OSError as exc:
+                raise ScanError(f"cannot read {path}: {exc}") from exc
+            if prefix[:4] == b"PK\x03\x04" or prefix[:5] == b"%PDF-":
+                raise ScanError(
+                    f"{path}: oversized report container "
+                    f"({size} bytes > {MAX_FILE_BYTES}); inspect manually"
+                )
+            print(
+                f"note: skipping oversized file {path} ({size} bytes > {MAX_FILE_BYTES})",
+                file=sys.stderr,
+            )
+            continue
+        try:
             with open(path, "rb") as handle:
                 data = handle.read()
         except OSError as exc:
@@ -849,7 +988,7 @@ def run_git_mode(mode):
         raise ScanError("resolve merge conflicts before scanning")
     index_paths = ordered_index_paths(entries)
     allowlist = load_allowlist_index()
-    blob_map = load_index_blobs(entries)
+    blob_map, oversized = load_index_blobs(entries)
     path_modes = index_map(entries)
     scan_paths = index_paths if mode == "full" else staged_paths()
     matches = []
@@ -874,20 +1013,21 @@ def run_git_mode(mode):
         if mode_:
             if mode_ == "160000":
                 continue  # gitlink: recorded, not followed
+            if sha in oversized:
+                handle_oversized(path, sha, oversized)
+                continue
             data = blob_map.get(sha)
             if data is None:
                 raise ScanError(f"index blob missing for {path}")
             matches.extend(scan_blob(path, data, allow_containers=(mode_ != "120000")))
         else:
-            try:
-                with open(path, "rb") as handle:
-                    data = handle.read()
-            except OSError as exc:
-                raise ScanError(f"cannot read staged path {path}: {exc}") from exc
-            matches.extend(scan_blob(path, data))
+            raise ScanError(f"staged path {path} has no index entry; refusing to scan working tree")
     unsuppressed = apply_allowlist(matches, allowlist)
-    validate_allowlist(allowlist, index_paths, blob_map, path_modes)
-    return finish(unsuppressed, len(allowlist))
+    for match in unsuppressed:
+        emit_finding(match)
+    validate_allowlist(allowlist, index_paths, blob_map, path_modes, oversized=oversized)
+    print(f"{len(unsuppressed)} finding(s), {len(allowlist)} allowlist entr(ies) validated")
+    return 1 if unsuppressed else 0
 
 
 def run(argv):
