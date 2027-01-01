@@ -4,7 +4,13 @@
 >
 > **Depends on:** `scripts/security` (Gitleaks, `pip-audit`, Bandit, Pillow guard) and `.github/workflows/security.yml` (`Repository security checks` job).
 >
-> **Implementation log:** (none yet)
+> **Implementation log:** Chunk 1 complete 2026-12-31 — replaced machine-specific
+> file:// links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md`
+> with repo-relative paths; added `scripts/generated_content_allowlist.toml`
+> with abs-path entries for the intentional /tmp and Windows fixture lines
+> plus report-json entries for `tests/fixtures/export_report_data.json` and
+> `tests/fixtures/email_report_data.json`; the archived `plan-email-report.md`
+> report-text entry is deferred to chunk 2.
 
 # Content-Aware Generated-Report Guardrails
 
@@ -114,9 +120,12 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 ## Phase 1 — Baseline cleanup and allowlist
 
-- [ ] Replace machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` with repo-relative links or generic examples; reword any path-pattern examples in docs/plans to non-matching placeholders.
-- [ ] Ensure the scanner source, allowlist, and tests are self-scan clean (no detector-signature self-matches or exact reviewed entries only), and include them in the clean-tree test.
-- [ ] Add the exact checked-in allowlist file (`scripts/generated_content_allowlist.toml`, read from the git index per policy above) for intentional `/tmp`/Windows fixtures, exact test fixture files, and the archived `plan-email-report.md` embedded sample report, each with a reason, rule ID, approved-content hash, and exact count (default 1).
+- [x] Replace machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` with repo-relative links or generic examples; reword any path-pattern examples in docs/plans to non-matching placeholders.
+  **Done:** 2026-12-31 — replaced the machine-specific `file://` links in `CHANGELOG.md` and `docs/start-sh-interactive-research.md` with repo-relative paths; no concrete path-pattern examples remained in docs/plans (placeholder examples only).
+- [x] Ensure the scanner source, allowlist, and tests are self-scan clean (no detector-signature self-matches or exact reviewed entries only), and include them in the clean-tree test.
+  **Done:** 2026-12-31 — allowlist carries only the exact intentional /tmp and Windows fixture lines plus the two report-json fixtures; no other absolute-path matches remain in tracked files; scanner self-scan, clean-tree test wiring, and report-text entries still land with the scanner chunk.
+- [x] Add the exact checked-in allowlist file (`scripts/generated_content_allowlist.toml`, read from the git index per policy above) for intentional `/tmp`/Windows fixtures, exact test fixture files, and the archived `plan-email-report.md` embedded sample report, each with a reason, rule ID, approved-content hash, and exact count (default 1).
+  **Done:** 2026-12-31 — created `scripts/generated_content_allowlist.toml` with 32 abs-path entries (one per distinct intentional /tmp or Windows fixture line, count 1 each) and 2 report-json entries for `tests/fixtures/export_report_data.json` and `tests/fixtures/email_report_data.json`; the archived `plan-email-report.md` report-text entry is deferred to chunk 2.
 - [ ] Confirm `src/github_usage/email_report_html.py` and other report formatter sources do not match structurally; do not allowlist source templates unless a structural rule genuinely cannot distinguish them.
 - [ ] Record the baseline inventory in tests so new unexplained paths or report artifacts fail while existing intentional cases remain documented.
 

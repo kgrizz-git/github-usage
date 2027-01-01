@@ -43,10 +43,10 @@ To maintain the repository's strict "zero runtime dependencies" rule and fast CI
 
 ## 1. Current State of Interactive Logic & Testing
 
-- **Interactive Wizard**: The interactive setup wizard is implemented in [setup_wizard.py](file:///Users/kevingrizzard/MyCode/github-usage/src/github_usage/setup_wizard.py) (called via `./start.sh setup`). It uses `sys.stdin.isatty()` to ensure it only runs in interactive terminal sessions. If no TTY is detected, it exits with an error:
+- **Interactive Wizard**: The interactive setup wizard is implemented in [setup_wizard.py](../src/github_usage/setup_wizard.py) (called via `./start.sh setup`). It uses `sys.stdin.isatty()` to ensure it only runs in interactive terminal sessions. If no TTY is detected, it exits with an error:
   `Error: interactive setup requires a TTY. Use --status or --verify.`
-- **Unit Testing**: Unit tests in [test_setup_wizard.py](file:///Users/kevingrizzard/MyCode/github-usage/tests/test_setup_wizard.py) successfully test the interactive logic by mocking `sys.stdin.isatty` to return `True` and patching `builtins.input` with mock inputs/return values.
-- **CI / Smoke Checks**: The GitHub Actions workflow ([ci.yml](file:///Users/kevingrizzard/MyCode/github-usage/.github/workflows/ci.yml)) runs non-interactively. Script checks like [check](file:///Users/kevingrizzard/MyCode/github-usage/scripts/check) and [smoke](file:///Users/kevingrizzard/MyCode/github-usage/scripts/smoke) do not test the interactive wizard paths end-to-end because CI environments do not allocate a TTY.
+- **Unit Testing**: Unit tests in [test_setup_wizard.py](../tests/test_setup_wizard.py) successfully test the interactive logic by mocking `sys.stdin.isatty` to return `True` and patching `builtins.input` with mock inputs/return values.
+- **CI / Smoke Checks**: The GitHub Actions workflow ([ci.yml](../.github/workflows/ci.yml)) runs non-interactively. Script checks like [check](../scripts/check) and [smoke](../scripts/smoke) do not test the interactive wizard paths end-to-end because CI environments do not allocate a TTY.
 
 ---
 
@@ -55,7 +55,7 @@ To maintain the repository's strict "zero runtime dependencies" rule and fast CI
 If `start.sh` is adapted to present an interactive options menu, we must ensure CI and test checks do not hang or fail. Below are three approaches to handle interactive testing in CI:
 
 ### Option A: Python Unit / Integration Mocking (Low Complexity - Recommended)
-Expand the existing unit tests in [test_setup_wizard.py](file:///Users/kevingrizzard/MyCode/github-usage/tests/test_setup_wizard.py) to cover new interactive paths.
+Expand the existing unit tests in [test_setup_wizard.py](../tests/test_setup_wizard.py) to cover new interactive paths.
 * **Implementation**: Patch `builtins.input` with sequence iterators or predefined mocks to test menu navigation.
 * **Complexity**: Low.
 * **Pros**: No changes needed to shell script infrastructure, fast execution, completely robust.
@@ -63,12 +63,12 @@ Expand the existing unit tests in [test_setup_wizard.py](file:///Users/kevingriz
 
 ### Option B: TTY Bypass Environment Variable (Low Complexity)
 Introduce a testing bypass flag inside the Python entry point to skip `sys.stdin.isatty()` checks when a specific environment variable is set.
-* **Implementation**: Modify [setup_wizard.py](file:///Users/kevingrizzard/MyCode/github-usage/src/github_usage/setup_wizard.py) to allow input redirection under a test environment variable (e.g., `FORCE_INTERACTIVE=1`):
+* **Implementation**: Modify [setup_wizard.py](../src/github_usage/setup_wizard.py) to allow input redirection under a test environment variable (e.g., `FORCE_INTERACTIVE=1`):
   ```python
   if not sys.stdin.isatty() and not os.environ.get("FORCE_INTERACTIVE"):
       # error out
   ```
-  Then, shell scripts like [smoke](file:///Users/kevingrizzard/MyCode/github-usage/scripts/smoke) can run the interactive scripts using standard input redirection:
+  Then, shell scripts like [smoke](../scripts/smoke) can run the interactive scripts using standard input redirection:
   ```bash
   FORCE_INTERACTIVE=1 ./start.sh setup <<EOF
   1
@@ -131,7 +131,7 @@ Any testing strategy that aims for end-to-end CLI coverage must account for all 
 
 ## 2. No CI Workflow Exists
 
-The document states "The GitHub Actions workflow ([ci.yml](file:///Users/kevingrizzard/MyCode/github-usage/.github/workflows/ci.yml)) runs non-interactively." There is no `.github/` directory in this repository. The pipeline is `scripts/check` and `scripts/smoke`, run locally or via the user's own CI. This inflates Options C and E (PTY emulation, Docker-based CI tests) — they would require inventing a CI infrastructure that does not exist, making them significantly higher complexity than stated.
+The document states "The GitHub Actions workflow ([ci.yml](../.github/workflows/ci.yml)) runs non-interactively." There is no `.github/` directory in this repository. The pipeline is `scripts/check` and `scripts/smoke`, run locally or via the user's own CI. This inflates Options C and E (PTY emulation, Docker-based CI tests) — they would require inventing a CI infrastructure that does not exist, making them significantly higher complexity than stated.
 
 ## 3. The `--non-interactive` Flag Already Exists But Was Ignored
 
