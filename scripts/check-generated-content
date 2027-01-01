@@ -604,7 +604,6 @@ def extract_xlsx(data):
             shared.append("".join(node.text or "" for node in si.iter(f"{ns}t")))
     # Map workbook sheet names to their worksheet parts via xl/_rels/workbook.xml.rels
     # so cells are attributed to the correct sheet regardless of file naming order.
-    sheet_part_by_name = {}
     try:
         rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
     except KeyError:
@@ -700,14 +699,19 @@ def extract_pdf_text(data):
         reader = PdfReader(io.BytesIO(data))
     except Exception as exc:
         raise ScanError(f"malformed PDF: {exc}") from exc
-    if len(reader.pages) > MAX_PDF_PAGES:
-        raise ScanError(f"PDF has too many pages ({len(reader.pages)} > {MAX_PDF_PAGES})")
+    try:
+        pages = reader.pages
+        page_count = len(pages)
+    except Exception as exc:
+        raise ScanError(f"malformed PDF: {exc}") from exc
+    if page_count > MAX_PDF_PAGES:
+        raise ScanError(f"PDF has too many pages ({page_count} > {MAX_PDF_PAGES})")
     parts = []
-    for page in reader.pages:
-        try:
+    try:
+        for page in pages:
             parts.append(page.extract_text() or "")
-        except Exception as exc:
-            raise ScanError(f"PDF text extraction failed: {exc}") from exc
+    except Exception as exc:
+        raise ScanError(f"PDF text extraction failed: {exc}") from exc
     text = "\n".join(parts)
     if len(text.encode("utf-8")) > MAX_PDF_TEXT_BYTES:
         raise ScanError("PDF extracted text exceeds size cap")
@@ -803,8 +807,8 @@ def scan_blob(path, data, allow_containers=True):
         except ScanError:
             try:
                 data.decode("utf-8")
-            except UnicodeDecodeError:
-                raise
+            except UnicodeDecodeError as exc:
+                raise ScanError(f"malformed PDF: {exc}") from exc
             return scan_text_blob(path, data)
         matches = []
         if is_pdf_report(text):

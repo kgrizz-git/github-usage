@@ -394,7 +394,8 @@ class ContentAwareScannerTests(unittest.TestCase):
         path = self.write("garbage.pdf", b"%PDF-1.4\n" + b"\x00\xff\xfe" * 8)
         result = run_scanner(path)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("error", result.stderr)
+        self.assertIn("error: malformed PDF", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_text_mentioning_pdf_marker_is_text_scanned(self):
         content = b"%PDF- is a file signature\n" + (TMP + "/scratch/foo\n").encode()
