@@ -142,6 +142,13 @@ class ContentAwareScannerTests(unittest.TestCase):
 
     # abs-path negatives
 
+    def test_abs_path_after_url_in_compact_json(self):
+        content = '{"url":"https://a.example","path":"' + USERS + '/alice/secret"}'
+        path = self.write("compact.json", content)
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("abs-path", result.stderr)
+
     def test_abs_path_negatives(self):
         lines = [
             "https://host/tmp/x",
@@ -213,6 +220,16 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("report-json", result.stderr)
 
+    def test_report_json_invalid_trailing_byte_detected(self):
+        buf = io.StringIO()
+        export_json.write(
+            {"username": "octocat", "period": "current_month"}, buf, include_forecast=False
+        )
+        path = self.write("invalid-utf8.json", buf.getvalue().encode() + b"\xff")
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("report-json", result.stderr)
+
     def test_report_json_negatives(self):
         negatives = [
             {},
@@ -257,6 +274,14 @@ class ContentAwareScannerTests(unittest.TestCase):
         result = run_scanner(path)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
+
+    def test_report_csv_invalid_trailing_byte_detected(self):
+        buf = io.StringIO()
+        export_csv.write({}, buf)
+        path = self.write("invalid-utf8.csv", buf.getvalue().encode() + b"\xff")
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("report-csv", result.stderr)
 
     def test_report_csv_bomless_standalone(self):
         buf = io.StringIO()
