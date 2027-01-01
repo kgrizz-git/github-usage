@@ -520,8 +520,8 @@ class ContentAwareScannerTests(unittest.TestCase):
     def test_json_key_set_covers_current_and_legacy_builder_keys(self):
         scanner = load_scanner_module()
         fixture_keys = set(json.loads((FIXTURE_DIR / "export_report_data.json").read_text()))
-        self.assertTrue(fixture_keys <= scanner.REPORT_KEYS)
-        self.assertTrue(LEGACY_REPORT_KEYS <= scanner.REPORT_KEYS)
+        self.assertTrue(fixture_keys.issubset(scanner.REPORT_KEYS))
+        self.assertTrue(LEGACY_REPORT_KEYS.issubset(scanner.REPORT_KEYS))
 
     def test_missing_pypdf_fails_closed(self):
         scanner = load_scanner_module()
@@ -531,6 +531,14 @@ class ContentAwareScannerTests(unittest.TestCase):
         ):
             scanner.extract_pdf_text(b"%PDF-1.4\n")
         self.assertIn("pypdf", str(ctx.exception))
+
+    def test_missing_pypdf_not_downgraded_to_text_scan(self):
+        scanner = load_scanner_module()
+        with (
+            mock.patch.dict(sys.modules, {"pypdf": None}),
+            self.assertRaises(scanner.ScanError),
+        ):
+            scanner.scan_blob("report.pdf", b"%PDF-1.4\n% ASCII report bytes\n")
 
     def test_malformed_zip_container_fails_closed(self):
         scanner = load_scanner_module()

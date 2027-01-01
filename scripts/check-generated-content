@@ -149,6 +149,10 @@ class ScanError(Exception):
     """Fatal scan error; message is printed and the run exits non-zero."""
 
 
+class PdfHardError(ScanError):
+    """PDF scan error that must never downgrade to text fallback."""
+
+
 class UsageError(Exception):
     """Invalid command line."""
 
@@ -692,7 +696,7 @@ def extract_pdf_text(data):
     try:
         from pypdf import PdfReader
     except ImportError as exc:
-        raise ScanError(
+        raise PdfHardError(
             "pypdf is required to scan PDF content; install it (e.g. pip install pypdf)"
         ) from exc
     try:
@@ -705,16 +709,16 @@ def extract_pdf_text(data):
     except Exception as exc:
         raise ScanError(f"malformed PDF: {exc}") from exc
     if page_count > MAX_PDF_PAGES:
-        raise ScanError(f"PDF has too many pages ({page_count} > {MAX_PDF_PAGES})")
+        raise PdfHardError(f"PDF has too many pages ({page_count} > {MAX_PDF_PAGES})")
     parts = []
     try:
         for page in pages:
             parts.append(page.extract_text() or "")
     except Exception as exc:
-        raise ScanError(f"PDF text extraction failed: {exc}") from exc
+        raise PdfHardError(f"PDF text extraction failed: {exc}") from exc
     text = "\n".join(parts)
     if len(text.encode("utf-8")) > MAX_PDF_TEXT_BYTES:
-        raise ScanError("PDF extracted text exceeds size cap")
+        raise PdfHardError("PDF extracted text exceeds size cap")
     return text
 
 
@@ -804,6 +808,8 @@ def scan_blob(path, data, allow_containers=True):
             return []
         try:
             text = extract_pdf_text(data)
+        except PdfHardError:
+            raise
         except ScanError:
             try:
                 data.decode("utf-8")
