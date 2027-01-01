@@ -1,0 +1,911 @@
+#!/usr/bin/env python3
+"""Content-aware generated-report guardrail scanner.
+
+Scans git index blobs (default mode) or staged blobs (--staged) for
+generated report shapes and machine-local absolute paths, and validates
+the checked-in allowlist. See
+docs/superpowers/plans/2026-12-30-content-aware-guardrails.md.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tomllib
+import xml.etree.ElementTree as ET
+import zipfile
+
+ALLOWLIST_PATH = "scripts/generated_content_allowlist.toml"
+ALLOWED_RULES = {
+    "abs-path",
+    "generated-filename",
+    "report-json",
+    "report-csv",
+    "report-xlsx",
+    "report-pdf",
+    "report-text",
+    "report-html",
+}
+MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_ZIP_MEMBERS = 200
+MAX_ZIP_UNCOMPRESSED = 50 * 1024 * 1024
+MAX_PDF_PAGES = 200
+MAX_PDF_TEXT_BYTES = 2 * 1024 * 1024
+
+FILENAME_RE = re.compile(r"(^|/)github-usage-[^/]*\.json$")
+URL_TOKEN_RE = re.compile(r"[a-z][a-z0-9+.-]*://\S+")
+WINDOWS_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
+TEXT_TITLE_RE = re.compile(r"^GitHub Usage Report for (.+)$")
+HTML_BLOCK_RE = re.compile(r"<html[^>]*>.*?</html>", re.DOTALL)
+HTML_H1_RE = re.compile(r"<h1>GitHub Usage Report for (.+?)</h1>")
+
+# POSIX root markers are assembled from bare segment names so this source
+# does not contain concrete absolute-path literals.
+POSIX_ROOTS = tuple(
+    "/" + "/".join(parts) + "/"
+    for parts in (
+        ("Users",),
+        ("home",),
+        ("root",),
+        ("tmp",),
+        ("var",),
+        ("private", "tmp"),
+        ("private", "var"),
+    )
+)
+XML_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+REPORT_KEYS = frozenset(
+    {
+        "username",
+        "period",
+        "generated_at",
+        "warnings",
+        "errors",
+        "actions",
+        "copilot",
+        "git_lfs",
+        "monthly_costs",
+        "repo_consumers",
+        "workflow_breakdown",
+        "artifact_storage",
+        "release_assets",
+        "api_estimate",
+        "insights",
+        "copilot_premium",
+        "copilot_billing",
+        "lfs_billing",
+        "storage_summary",
+        "sources",
+        "forecast",
+        "account",
+        "rate_limits",
+        "repo_actions",
+        "actions_os_breakdown",
+        "billing_history",
+        "storage_analysis",
+    }
+)
+CSV_KNOWN_SECTIONS = frozenset(
+    {
+        "Report Metadata",
+        "Forecast",
+        "Warnings",
+        "REST API Usage",
+        "Actions Usage",
+        "Actions Usage by Visibility",
+        "Storage Summary",
+        "Copilot Usage",
+        "Git LFS",
+        "Monthly Costs",
+        "Top Repos by Minutes",
+        "Top Repos by Cost",
+        "Artifact Storage",
+        "Storage Analysis",
+        "Release Assets",
+        "Key Insights",
+        "Unavailable Data",
+        "Sources",
+    }
+)
+XLSX_METADATA_LABELS = frozenset({"Username", "Period", "Generated At"})
+XLSX_REPORT_DISTINCTIVE_SHEETS = frozenset(
+    {
+        "Monthly Costs",
+        "Repos Minutes",
+        "Repos Cost",
+        "SKU Breakdown",
+        "By Model",
+        "Copilot By Model",
+        "Forecast",
+        "Usage Forecast",
+    }
+)
+PDF_REPORT_HEADINGS = (
+    "Actions",
+    "Copilot",
+    "Git LFS",
+    "Monthly Costs",
+    "Top Repos",
+    "Key Insights",
+    "Sources",
+)
+PDF_COVER_TOKENS = ("Username:", "Period:", "Generated:")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+XLSX_SHEET_RE = re.compile(r"xl/worksheets/sheet\d+\.xml$")
+
+
+class ScanError(Exception):
+    """Fatal scan error; message is printed and the run exits non-zero."""
+
+
+class UsageError(Exception):
+    """Invalid command line."""
+
+
+# ---------------------------------------------------------------------------
+# CLI
+
+
+def parse_cli(argv):
+    """Return (mode, paths).
+
+    mode is one of "full", "staged", or "file-paths".
+    """
+    mode = "full"
+    paths = []
+    precommit = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--staged":
+            mode = "staged"
+        elif arg == "--pre-commit":
+            precommit = []
+            i += 1
+            while i < len(argv) and not argv[i].startswith("--"):
+                precommit.append(argv[i])
+                i += 1
+            continue
+        elif arg.startswith("-"):
+            raise UsageError(f"unknown option: {arg}")
+        else:
+            paths.append(arg)
+        i += 1
+    if precommit is not None:
+        staged = set(staged_paths())
+        mode = "staged" if (precommit and all(p in staged for p in precommit)) else "full"
+    elif mode == "full" and paths:
+        mode = "file-paths"
+    return mode, paths
+
+
+# ---------------------------------------------------------------------------
+# Git plumbing
+
+
+def git_output(args):
+    proc = subprocess.run(["git", *args], capture_output=True)
+    if proc.returncode != 0:
+        raise ScanError(
+            f"git {' '.join(args)} failed: {proc.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    return proc.stdout
+
+
+def list_index_entries():
+    """Return [(mode, sha, path)] from `git ls-files -s -z`."""
+    out = git_output(["ls-files", "-s", "-z"])
+    entries = []
+    for record in out.split(b"\0"):
+        if not record:
+            continue
+        meta, _, path = record.partition(b"\t")
+        mode, sha, _stage = meta.decode("utf-8").split(" ")
+        entries.append((mode, sha, path.decode("utf-8")))
+    return entries
+
+
+def index_has_unmerged():
+    return bool(git_output(["ls-files", "-u"]).strip())
+
+
+def read_blobs(shas):
+    """Read many blobs with a single `git cat-file --batch` call."""
+    shas = sorted(set(shas))
+    if not shas:
+        return {}
+    input_bytes = ("\n".join(shas) + "\n").encode("utf-8")
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        input=input_bytes,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise ScanError(
+            f"git cat-file --batch failed: {proc.stderr.decode('utf-8', 'replace').strip()}"
+        )
+    out = proc.stdout
+    blobs = {}
+    pos = 0
+    while pos < len(out):
+        nl = out.index(b"\n", pos)
+        header = out[pos:nl].decode("utf-8")
+        parts = header.split(" ")
+        if len(parts) < 3 or parts[1] != "blob":
+            raise ScanError(f"unexpected cat-file --batch header: {header!r}")
+        sha, size = parts[0], int(parts[2])
+        start = nl + 1
+        blobs[sha] = out[start : start + size]
+        pos = start + size + 1
+    return blobs
+
+
+def staged_paths():
+    out = git_output(["diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z"])
+    return [p.decode("utf-8") for p in out.split(b"\0") if p]
+
+
+# ---------------------------------------------------------------------------
+# Allowlist
+
+
+def parse_allowlist(data):
+    """Parse allowlist bytes into a list of validated entry dicts."""
+    try:
+        doc = tomllib.loads(data.decode("utf-8"))
+    except Exception as exc:
+        raise ScanError(f"malformed allowlist TOML: {exc}") from exc
+    raw_entries = doc.get("entries")
+    if not isinstance(raw_entries, list):
+        raise ScanError("allowlist must contain an 'entries' list")
+    entries = []
+    for item in raw_entries:
+        if not isinstance(item, dict):
+            raise ScanError("allowlist entry must be a table")
+        for field in ("path", "rule", "hash", "reason"):
+            if field not in item:
+                raise ScanError(f"allowlist entry missing required field: {field}")
+        path = item["path"]
+        rule = item["rule"]
+        digest = item["hash"]
+        reason = item["reason"]
+        count = item.get("count", 1)
+        if not isinstance(path, str) or not path:
+            raise ScanError("allowlist entry has invalid path")
+        if rule not in ALLOWED_RULES:
+            raise ScanError(f"allowlist entry has unknown rule: {rule!r}")
+        if not isinstance(digest, str) or not HEX64_RE.match(digest):
+            raise ScanError(f"allowlist entry has invalid sha256 hash: {digest!r}")
+        if not isinstance(count, int) or count < 1:
+            raise ScanError(f"allowlist entry has invalid count: {count!r}")
+        if not isinstance(reason, str) or not reason:
+            raise ScanError("allowlist entry has invalid reason")
+        entries.append(
+            {"path": path, "rule": rule, "hash": digest, "count": count, "reason": reason}
+        )
+    return entries
+
+
+def load_allowlist_index():
+    """Read and parse the allowlist from its index blob."""
+    for _mode, sha, path in list_index_entries():
+        if path == ALLOWLIST_PATH:
+            blobs = read_blobs([sha])
+            if sha not in blobs:
+                raise ScanError(f"allowlist blob not readable for {path}")
+            return parse_allowlist(blobs[sha])
+    raise ScanError(f"allowlist {ALLOWLIST_PATH} is missing from the git index")
+
+
+def load_allowlist_disk():
+    try:
+        with open(ALLOWLIST_PATH, "rb") as handle:
+            return parse_allowlist(handle.read())
+    except FileNotFoundError as exc:
+        raise ScanError(f"allowlist {ALLOWLIST_PATH} not found on disk") from exc
+
+
+# ---------------------------------------------------------------------------
+# Absolute-path detection
+
+
+def is_placeholder_segment(segment):
+    """True if a path segment is a template placeholder."""
+    if segment.startswith("..."):
+        return True
+    return segment.startswith("<") and ">" in segment
+
+
+def strip_url_tokens(text):
+    """Remove web/scheme URL tokens except file: URLs."""
+
+    def repl(match):
+        scheme = match.group(0).split("://", 1)[0]
+        if scheme == "file":
+            return match.group(0)
+        return ""
+
+    return URL_TOKEN_RE.sub(repl, text)
+
+
+def find_abs_path_roots(line):
+    """Return the set of abs-path roots matched in a single line."""
+    roots = set()
+    for root in POSIX_ROOTS:
+        start = 0
+        while True:
+            idx = line.find(root, start)
+            if idx < 0:
+                break
+            rest = line[idx + len(root) :]
+            match = re.match(r"[^/\s]+", rest)
+            if match and not is_placeholder_segment(match.group(0)):
+                roots.add(root.rstrip("/"))
+            start = idx + 1
+    for match in WINDOWS_DRIVE_RE.finditer(line):
+        rest = line[match.end() :]
+        seg = re.match(r"[^\\/\\s]+", rest)
+        if seg and not is_placeholder_segment(seg.group(0)):
+            roots.add("<windows-drive>")
+    return roots
+
+
+def normalize_newlines(text):
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def sha256_text(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def iter_abs_path_matches(text):
+    """Yield (line_no, trimmed_line, digest, roots) for matching lines."""
+    lines = normalize_newlines(text).split("\n")
+    for n, raw in enumerate(lines, 1):
+        probe = strip_url_tokens(raw)
+        roots = find_abs_path_roots(probe)
+        if roots:
+            trimmed = raw.strip()
+            yield n, trimmed, sha256_text(trimmed), roots
+
+
+# ---------------------------------------------------------------------------
+# Report detectors (whole-file rules)
+
+
+def is_nonempty_payload(value):
+    if value is None:
+        return False
+    if isinstance(value, str | list | dict):
+        return len(value) > 0
+    return bool(isinstance(value, int | float | bool))
+
+
+def detect_json(data):
+    """Detect report-json: whole-file JSON object matching the report shape."""
+    try:
+        obj = json.loads(data.decode("utf-8"))
+    except Exception:
+        return False
+    if not isinstance(obj, dict):
+        return False
+    keys = set(obj)
+    if "forecast" in keys:
+        return True
+    if "username" in keys and ("period" in keys or "generated_at" in keys):
+        return True
+    if len(keys & REPORT_KEYS) >= 2:
+        return True
+    return any(key in REPORT_KEYS and is_nonempty_payload(obj[key]) for key in keys)
+
+
+def detect_csv(data):
+    """Detect report-csv: whole-file CSV with the report metadata header."""
+    import csv as csv_module
+    import io as io_module
+
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    try:
+        rows = list(csv_module.reader(io_module.StringIO(text)))
+    except Exception:
+        return False
+    rows = [row for row in rows if any(cell.strip() for cell in row)]
+    if not rows or rows[0] != ["### Report Metadata ###"]:
+        return False
+    for row in rows[1:]:
+        if len(row) >= 2 and row[0] in {"username", "period", "generated_at"}:
+            return True
+    section_names = set()
+    for row in rows[1:]:
+        if len(row) == 1:
+            cell = row[0]
+            if cell.startswith("### ") and cell.endswith(" ###"):
+                name = cell[4:-4]
+                if name in CSV_KNOWN_SECTIONS:
+                    section_names.add(name)
+    known_sections = len(section_names)
+    has_data_row = any(len(row) >= 2 for row in rows[1:])
+    return known_sections >= 3 and has_data_row
+
+
+# ---------------------------------------------------------------------------
+# Plain-text (report-text) and HTML (report-html) block detection
+
+
+def is_template_value(value):
+    """True if a report title value is a Python format template."""
+    return not value or "{" in value or "}" in value or value.startswith('f"')
+
+
+def detect_report_text_findings(text):
+    """Return findings for embedded plain-text report blocks."""
+    lines = normalize_newlines(text).split("\n")
+    results = []
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        match = TEXT_TITLE_RE.fullmatch(stripped)
+        if not match:
+            continue
+        value = match.group(1)
+        if is_template_value(value):
+            continue
+        window = lines[i + 1 : i + 4]
+        ok = any(
+            w.strip().startswith("Generated:") or w.strip() == "Period: current month"
+            for w in window
+        )
+        if not ok:
+            continue
+        span_lines = [line.rstrip() for line in lines[i : i + 4]]
+        span = "\n".join(span_lines).rstrip()
+        digest = sha256_text(span)
+        results.append(
+            {
+                "hash": digest,
+                "line": i + 1,
+                "message": f"report-text: embedded plain-text report block at line {i + 1}",
+            }
+        )
+    return results
+
+
+def detect_report_html_findings(text):
+    """Return findings for embedded HTML report blocks."""
+    results = []
+    for match in HTML_BLOCK_RE.finditer(text):
+        block = match.group(0)
+        if "<title>GitHub Usage Report</title>" not in block:
+            continue
+        h1 = HTML_H1_RE.search(block)
+        if not h1:
+            continue
+        value = h1.group(1)
+        if is_template_value(value):
+            continue
+        span = normalize_newlines(block).rstrip()
+        digest = sha256_text(span)
+        results.append(
+            {
+                "hash": digest,
+                "message": "report-html: embedded HTML report block",
+            }
+        )
+    return results
+
+
+# ---------------------------------------------------------------------------
+# XLSX (stdlib zip + XML) and PDF (lazy pypdf) extraction
+
+
+def _xlsx_fail(message):
+    raise ScanError(f"invalid xlsx container: {message}")
+
+
+def extract_xlsx(data):
+    """Return (sheet_names, cell_lines, is_report) for a valid xlsx zip.
+
+    Returns None when the data is a zip without xl/workbook.xml (an
+    ordinary zip is skipped). Raises ScanError for malformed or
+    oversized containers.
+    """
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except Exception as exc:
+        _xlsx_fail(f"cannot open zip: {exc}")
+    infos = zf.infolist()
+    if len(infos) > MAX_ZIP_MEMBERS:
+        _xlsx_fail(f"too many zip members ({len(infos)} > {MAX_ZIP_MEMBERS})")
+    total = sum(info.file_size for info in infos)
+    if total > MAX_ZIP_UNCOMPRESSED:
+        _xlsx_fail(f"zip uncompressed size exceeds cap ({total} > {MAX_ZIP_UNCOMPRESSED})")
+    names = set(zf.namelist())
+    if "xl/workbook.xml" not in names:
+        return None
+    try:
+        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+    except Exception as exc:
+        _xlsx_fail(f"malformed xl/workbook.xml: {exc}")
+    ns = f"{{{XML_NS}}}"
+    sheet_names = []
+    for sheet in wb_root.iter(f"{ns}sheet"):
+        name = sheet.get("name")
+        if name:
+            sheet_names.append(name)
+    shared = []
+    if "xl/sharedStrings.xml" in names:
+        try:
+            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+        except Exception as exc:
+            _xlsx_fail(f"malformed xl/sharedStrings.xml: {exc}")
+        for si in ss_root.iter(f"{ns}si"):
+            shared.append("".join(node.text or "" for node in si.iter(f"{ns}t")))
+    ws_names = sorted(name for name in names if XLSX_SHEET_RE.match(name))
+    cell_lines_by_sheet = {}
+    all_cell_lines = []
+    for idx, ws in enumerate(ws_names):
+        try:
+            root = ET.fromstring(zf.read(ws))
+        except Exception as exc:
+            _xlsx_fail(f"malformed {ws}: {exc}")
+        lines = []
+        for cell in root.iter(f"{ns}c"):
+            ctype = cell.get("t")
+            if ctype == "inlineStr":
+                is_el = cell.find(f"{ns}is")
+                if is_el is not None:
+                    lines.append("".join(node.text or "" for node in is_el.iter(f"{ns}t")))
+            elif ctype == "s":
+                v = cell.find(f"{ns}v")
+                if v is not None and v.text is not None:
+                    with contextlib.suppress(ValueError, IndexError):
+                        lines.append(shared[int(v.text)])
+            else:
+                v = cell.find(f"{ns}v")
+                if v is not None and v.text is not None:
+                    lines.append(v.text)
+        if idx < len(sheet_names):
+            cell_lines_by_sheet[sheet_names[idx]] = lines
+        all_cell_lines.extend(lines)
+    metadata_ok = False
+    for name, lines in cell_lines_by_sheet.items():
+        if name == "Metadata" and all(label in lines for label in XLSX_METADATA_LABELS):
+            metadata_ok = True
+            break
+    report_sheets = [name for name in sheet_names if name in XLSX_REPORT_DISTINCTIVE_SHEETS]
+    report_has_data = any(
+        any(line.strip() for line in cell_lines_by_sheet[name])
+        for name in report_sheets
+        if name in cell_lines_by_sheet
+    )
+    is_report = bool(
+        (metadata_ok and report_sheets) or (len(report_sheets) >= 3 and report_has_data)
+    )
+    return sheet_names, all_cell_lines, is_report
+
+
+def extract_pdf_text(data):
+    """Extract text from a PDF with pypdf; fail closed on problems."""
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise ScanError(
+            "pypdf is required to scan PDF content; install it (e.g. pip install pypdf)"
+        ) from exc
+    try:
+        reader = PdfReader(io.BytesIO(data))
+    except Exception as exc:
+        raise ScanError(f"malformed PDF: {exc}") from exc
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise ScanError(f"PDF has too many pages ({len(reader.pages)} > {MAX_PDF_PAGES})")
+    parts = []
+    for page in reader.pages:
+        try:
+            parts.append(page.extract_text() or "")
+        except Exception as exc:
+            raise ScanError(f"PDF text extraction failed: {exc}") from exc
+    text = "\n".join(parts)
+    if len(text.encode("utf-8")) > MAX_PDF_TEXT_BYTES:
+        raise ScanError("PDF extracted text exceeds size cap")
+    return text
+
+
+def is_pdf_report(text):
+    if "GitHub Usage Report" not in text:
+        return False
+    has_cover = any(token in text for token in PDF_COVER_TOKENS)
+    has_heading = any(heading in text for heading in PDF_REPORT_HEADINGS)
+    return has_cover or has_heading
+
+
+# ---------------------------------------------------------------------------
+# Match model and scanning
+
+
+def make_match(path, rule, digest, line, message):
+    return {"path": path, "rule": rule, "hash": digest, "line": line, "message": message}
+
+
+def whole_file_match(path, rule, data):
+    return make_match(
+        path, rule, hashlib.sha256(data).hexdigest(), None, f"{rule}: whole-file match"
+    )
+
+
+def abs_path_match(path, line_no, digest, roots):
+    return make_match(
+        path,
+        "abs-path",
+        digest,
+        line_no,
+        f"abs-path match at line {line_no}: {', '.join(sorted(roots))}",
+    )
+
+
+def scan_text_blob(path, data):
+    """Scan a text blob (UTF-8 with replacement) for abs paths and report shapes."""
+    matches = []
+    text = data.decode("utf-8", errors="replace")
+    for n, _trimmed, digest, roots in iter_abs_path_matches(text):
+        matches.append(abs_path_match(path, n, digest, roots))
+    if detect_json(data):
+        matches.append(whole_file_match(path, "report-json", data))
+    if detect_csv(data):
+        matches.append(whole_file_match(path, "report-csv", data))
+    for finding in detect_report_text_findings(text):
+        matches.append(
+            make_match(path, "report-text", finding["hash"], finding["line"], finding["message"])
+        )
+    for finding in detect_report_html_findings(text):
+        matches.append(make_match(path, "report-html", finding["hash"], None, finding["message"]))
+    return matches
+
+
+def scan_blob(path, data, allow_containers=True):
+    """Scan one indexed blob and return a list of match dicts."""
+    if data is None:
+        return []
+    is_zip = data[:4] == b"PK\x03\x04"
+    is_pdf = data[:5] == b"%PDF-"
+    if len(data) > MAX_FILE_BYTES:
+        # Oversized report containers fail closed for manual review; other
+        # oversized files are skipped. Classify magic BEFORE the size skip so
+        # a large PDF/XLSX cannot slip past the container detectors.
+        if is_zip or is_pdf:
+            raise ScanError(
+                f"{path}: oversized report container "
+                f"({len(data)} bytes > {MAX_FILE_BYTES}); inspect manually"
+            )
+        return []
+    if is_zip:
+        if not allow_containers:
+            return []  # symlink blobs are text-only
+        info = extract_xlsx(data)
+        if info is None:
+            return []  # ordinary zip: skipped
+        _sheet_names, cell_lines, is_report = info
+        matches = []
+        if is_report:
+            matches.append(whole_file_match(path, "report-xlsx", data))
+        text = "\n".join(cell_lines)
+        for n, _trimmed, digest, roots in iter_abs_path_matches(text):
+            matches.append(abs_path_match(path, n, digest, roots))
+        return matches
+    if is_pdf:
+        if not allow_containers:
+            return []
+        text = extract_pdf_text(data)
+        matches = []
+        if is_pdf_report(text):
+            matches.append(whole_file_match(path, "report-pdf", data))
+        for n, _trimmed, digest, roots in iter_abs_path_matches(text):
+            matches.append(abs_path_match(path, n, digest, roots))
+        return matches
+    return scan_text_blob(path, data)
+
+
+# ---------------------------------------------------------------------------
+# Orchestration
+
+
+def ordered_index_paths(entries):
+    """Return unique index paths in index order."""
+    seen = set()
+    out = []
+    for _mode, _sha, path in entries:
+        if path not in seen:
+            seen.add(path)
+            out.append(path)
+    return out
+
+
+def index_map(entries):
+    """Return {path: (mode, sha)} for index entries."""
+    return {path: (mode, sha) for mode, sha, path in entries}
+
+
+def load_index_blobs(entries):
+    """Return {sha: bytes} for all non-gitlink index blobs."""
+    shas = [sha for mode, sha, _path in entries if mode != "160000"]
+    return read_blobs(shas)
+
+
+def apply_allowlist(matches, allowlist):
+    """Split matches into (unsuppressed, suppressed bookkeeping)."""
+    by_key = {}
+    for entry in allowlist:
+        key = (entry["path"], entry["rule"], entry["hash"])
+        by_key.setdefault(key, []).append(entry)
+    used = {}
+    unsuppressed = []
+    for match in matches:
+        key = (match["path"], match["rule"], match["hash"])
+        candidates = by_key.get(key)
+        if candidates:
+            count = candidates[0]["count"]
+            seen = used.get(key, 0)
+            if seen < count:
+                used[key] = seen + 1
+                continue
+        unsuppressed.append(match)
+    return unsuppressed
+
+
+def validate_allowlist(entries, index_paths, blob_map, path_modes):
+    """Re-evaluate every allowlist entry against the full index."""
+    index_path_set = set(index_paths)
+    for entry in entries:
+        path = entry["path"]
+        if path not in index_path_set:
+            raise ScanError(f"stale allowlist entry: path not in git index: {path}")
+        if entry["rule"] == "generated-filename":
+            # Filename matches are emitted against the path, not the blob, so
+            # validate them from the path directly (no blob required).
+            expected = sha256_text(path)
+            found = 1 if (FILENAME_RE.search(path) and expected == entry["hash"]) else 0
+            if found != entry["count"]:
+                raise ScanError(
+                    f"stale allowlist entry for {path}: rule generated-filename "
+                    f"expected count {entry['count']}, found {found}"
+                )
+            continue
+        mode = path_modes.get(path, ("", ""))[0]
+        if mode == "160000":
+            raise ScanError(f"stale allowlist entry: gitlink has no blob: {path}")
+        sha = path_modes.get(path, ("", ""))[1]
+        data = blob_map.get(sha)
+        if data is None:
+            raise ScanError(f"stale allowlist entry: index blob missing for {path}")
+        path_matches = scan_blob(path, data, allow_containers=(mode != "120000"))
+        count = sum(
+            1
+            for match in path_matches
+            if match["rule"] == entry["rule"] and match["hash"] == entry["hash"]
+        )
+        if count != entry["count"]:
+            raise ScanError(
+                f"stale allowlist entry for {path}: rule {entry['rule']} "
+                f"hash {entry['hash']} expected count {entry['count']}, found {count}"
+            )
+
+
+def emit_finding(match):
+    prefix = match["path"]
+    if match["line"] is not None:
+        prefix = f"{prefix}:{match['line']}"
+    print(f"{prefix}: {match['rule']}: {match['message']}", file=sys.stderr)
+
+
+def finish(unsuppressed, allowlist_count):
+    """Emit unsuppressed findings and the success summary."""
+    for match in unsuppressed:
+        emit_finding(match)
+    if unsuppressed:
+        return 1
+    print(f"{len(unsuppressed)} finding(s), {allowlist_count} allowlist entr(ies) validated")
+    return 0
+
+
+def run_file_paths(paths):
+    """file-paths mode: scan the given files from disk."""
+    allowlist = load_allowlist_disk()
+    matches = []
+    for path in paths:
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read()
+        except OSError as exc:
+            raise ScanError(f"cannot read {path}: {exc}") from exc
+        matches.extend(scan_blob(path, data))
+        if FILENAME_RE.search(path):
+            matches.append(
+                make_match(
+                    path,
+                    "generated-filename",
+                    sha256_text(path),
+                    None,
+                    f"generated filename: {path}",
+                )
+            )
+    unsuppressed = apply_allowlist(matches, allowlist)
+    return finish(unsuppressed, len(allowlist))
+
+
+def run_git_mode(mode):
+    """Default (full index) and --staged modes."""
+    entries = list_index_entries()
+    if index_has_unmerged():
+        raise ScanError("resolve merge conflicts before scanning")
+    index_paths = ordered_index_paths(entries)
+    allowlist = load_allowlist_index()
+    blob_map = load_index_blobs(entries)
+    path_modes = index_map(entries)
+    scan_paths = index_paths if mode == "full" else staged_paths()
+    matches = []
+    # Full-index filename backstop in every mode.
+    for path in index_paths:
+        if FILENAME_RE.search(path):
+            matches.append(
+                make_match(
+                    path,
+                    "generated-filename",
+                    sha256_text(path),
+                    None,
+                    f"generated filename: {path}",
+                )
+            )
+    seen_paths = set()
+    for path in scan_paths:
+        if path in seen_paths:
+            continue
+        seen_paths.add(path)
+        mode_, sha = path_modes.get(path, ("", ""))
+        if mode_:
+            if mode_ == "160000":
+                continue  # gitlink: recorded, not followed
+            data = blob_map.get(sha)
+            if data is None:
+                raise ScanError(f"index blob missing for {path}")
+            matches.extend(scan_blob(path, data, allow_containers=(mode_ != "120000")))
+        else:
+            try:
+                with open(path, "rb") as handle:
+                    data = handle.read()
+            except OSError as exc:
+                raise ScanError(f"cannot read staged path {path}: {exc}") from exc
+            matches.extend(scan_blob(path, data))
+    unsuppressed = apply_allowlist(matches, allowlist)
+    validate_allowlist(allowlist, index_paths, blob_map, path_modes)
+    return finish(unsuppressed, len(allowlist))
+
+
+def run(argv):
+    mode, paths = parse_cli(argv)
+    if mode == "file-paths":
+        return run_file_paths(paths)
+    return run_git_mode(mode)
+
+
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    try:
+        return run(argv)
+    except (ScanError, UsageError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

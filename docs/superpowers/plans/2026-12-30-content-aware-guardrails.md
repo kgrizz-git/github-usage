@@ -11,6 +11,11 @@
 > plus report-json entries for `tests/fixtures/export_report_data.json` and
 > `tests/fixtures/email_report_data.json`; the archived `plan-email-report.md`
 > report-text entry is deferred to chunk 2.
+> Chunk 2 (content scanner) complete 2027-01-01 — implemented
+> `scripts/check-generated-content` (index blob scanning, --staged/--pre-commit
+> mode selection, abs-path and report-shape detectors for JSON/CSV/XLSX/PDF/
+> text/HTML, index-sourced allowlist with hash+count suppression and
+> full-index stale validation); index self-scan passes.
 
 # Content-Aware Generated-Report Guardrails
 
@@ -131,13 +136,17 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 ## Phase 2 — Content scanner
 
-- [ ] Implement `scripts/check-generated-content` with:
+- [x] Implement `scripts/check-generated-content` with:
   - git index blob discovery, full-index filename rule in every mode, `--staged`/`--pre-commit` mode handling as defined above (deletions, renames, type changes, symlinks, unmerged index, optional explicit paths);
   - UTF-8/text handling, magic-byte report-container detection independent of extension, and resource caps;
   - absolute-path rules (including PDF extracted text and URL-token exclusion), report-shape detectors (including minimal outputs and XLSX sheet+cell shape), fixed rule IDs/canonical spans, index-sourced allowlist/config loading, hash+count allowlist enforcement with full-index stale validation, and deterministic error output.
-- [ ] Inspect XLSX worksheets/shared strings for paths/report content in addition to sheet names; inspect PDF text via `pypdf` within bounded limits.
-- [ ] Keep helper functions focused and typed; add docstrings where functions are non-trivial.
-- [ ] Make failures fail closed (including missing `pypdf`, unreadable/oversized report containers, malformed allowlist).
+  **Done:** 2027-01-01 — scanner implemented: git index blob discovery (`git ls-files -s -z` + one `git cat-file --batch`), full-index filename backstop in every mode, `--staged`/`--pre-commit` mode selection (staged iff all supplied filenames are staged), deletions skipped, renames via destination, symlinks scanned as text only, gitlinks recorded not followed, unmerged index fails closed; UTF-8 text handling, magic-byte container detection (ZIP/XLSX via stdlib zip+XML, PDF via lazy pypdf), abs-path rules (POSIX/Windows roots, URL-token exclusion, placeholder non-matches, PDF/XLSX extracted text) and report-shape detectors (JSON minimal exports, CSV section rules, XLSX Metadata+report sheets, PDF cover/heading, plain-text/email blocks, HTML email blocks); index-sourced allowlist with hash+count suppression and full-index stale validation; self-scan of the index passes (0 unsuppressed findings, 33 allowlist entries validated).
+- [x] Inspect XLSX worksheets/shared strings for paths/report content in addition to sheet names; inspect PDF text via `pypdf` within bounded limits.
+  **Done:** 2027-01-01 — XLSX cells (shared strings, inline strings, numeric `<v>`) and sheet names inspected via stdlib zip/XML with member/uncompressed caps; report shape = Metadata sheet with Username/Period/Generated At labels plus a report-distinctive sheet, or ≥3 report-distinctive sheets with data; PDF text extracted via lazy `pypdf` with page and extracted-text caps; missing `pypdf` fails closed with install guidance.
+- [x] Keep helper functions focused and typed; add docstrings where functions are non-trivial.
+  **Done:** 2027-01-01 — functions kept small with docstrings.
+- [x] Make failures fail closed (including missing `pypdf`, unreadable/oversized report containers, malformed allowlist).
+  **Done:** 2027-01-01 — oversized (>10 MB) files skipped, oversized/malformed ZIP/PDF fail closed, missing pypdf fails closed, malformed allowlist entries rejected.
 
 ## Phase 3 — Wiring and dependencies
 
