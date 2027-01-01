@@ -265,6 +265,14 @@ class GitModeScannerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("abs-path", result.stderr)
 
+    def test_pre_commit_double_dash_filename(self):
+        clean = self.repo / "--clean.txt"
+        clean.write_text("clean\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        result = scanner(self.repo, "--pre-commit", "--clean.txt")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+
     # staged deletions are skipped
 
     def test_staged_deletion_skipped(self):

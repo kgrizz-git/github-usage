@@ -164,8 +164,7 @@ class RedactionFormatsTests(unittest.TestCase):
         self.assertIn("octocat", body)
         self.assertIn("$31.42", body)
         path = self.dir / "email.txt"
-        # codeql[py/clear-text-storage-sensitive-data]
-        path.write_text(body)
+        path.write_text(body)  # codeql[py/clear-text-storage-sensitive-data]
         result = subprocess.run(
             [sys.executable, str(SCRIPT), str(path)],
             capture_output=True,

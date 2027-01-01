@@ -44,8 +44,9 @@ URL_TOKEN_RE = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 WINDOWS_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
 TEXT_TITLE_RE = re.compile(r"^GitHub Usage Report for (.+)$")
 REPORT_TEXT_FENCE_RE = re.compile(r"^\s*(?:```|~~~)\s*$")
-HTML_BLOCK_RE = re.compile(r"<html[^>]*>.*?</html>", re.DOTALL)
-HTML_H1_RE = re.compile(r"<h1>GitHub Usage Report for (.+?)</h1>")
+HTML_BLOCK_RE = re.compile(r"<html[^>]*>.*?</html>", re.DOTALL | re.IGNORECASE)
+HTML_H1_RE = re.compile(r"<h1[^>]*>GitHub Usage Report for (.+?)</h1>", re.DOTALL | re.IGNORECASE)
+PDF_MAGIC_WINDOW = 1024
 
 # POSIX root markers are assembled from bare segment names so this source
 # does not contain concrete absolute-path literals.
@@ -170,13 +171,13 @@ def parse_cli(argv):
         if arg == "--staged":
             mode = "staged"
         elif arg == "--pre-commit":
-            precommit = []
-            i += 1
-            while i < len(argv) and not argv[i].startswith("--"):
-                precommit.append(argv[i])
-                i += 1
+            precommit = list(argv[i + 1 :])
+            i = len(argv)
             continue
-        elif arg.startswith("-"):
+        elif arg == "--":
+            paths.extend(argv[i + 1 :])
+            break
+        elif arg.startswith("-") and arg != "-":
             raise UsageError(f"unknown option: {arg}")
         else:
             paths.append(arg)
@@ -329,10 +330,9 @@ def load_allowlist_disk():
 
 
 def is_placeholder_segment(segment):
-    """True if a path segment is a template placeholder."""
-    if segment.startswith("..."):
-        return True
-    return segment.startswith("<") and ">" in segment
+    """True if a path segment is a complete template placeholder."""
+    cleaned = segment.rstrip("\"'`),;:")
+    return cleaned == "..." or (cleaned.startswith("<") and cleaned.endswith(">"))
 
 
 def strip_url_tokens(text):
@@ -428,9 +428,21 @@ def is_nonempty_payload(value):
 def detect_json(data):
     """Detect report-json: whole-file JSON object matching the report shape."""
     try:
-        obj = json.loads(data.decode("utf-8-sig"))
-    except Exception:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
         return False
+    try:
+        obj = json.loads(text)
+    except Exception:
+        stripped = text.lstrip()
+        if not stripped.startswith("{"):
+            return False
+        keys = {key for key in REPORT_KEYS if re.search(rf'"{re.escape(key)}"\s*:', text)}
+        if "forecast" in keys:
+            return True
+        if "username" in keys and ("period" in keys or "generated_at" in keys):
+            return True
+        return len(keys) >= 2
     if not isinstance(obj, dict):
         return False
     keys = set(obj)
@@ -459,7 +471,8 @@ def detect_csv(data):
     try:
         rows = list(csv_module.reader(io_module.StringIO(text)))
     except Exception:
-        return False
+        first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+        return first_line == "### Report Metadata ###"
     rows = [row for row in rows if any(cell.strip() for cell in row)]
     if not rows or rows[0] != ["### Report Metadata ###"]:
         return False
@@ -530,7 +543,7 @@ def detect_report_html_findings(text):
     results = []
     for match in HTML_BLOCK_RE.finditer(text):
         block = match.group(0)
-        if "<title>GitHub Usage Report</title>" not in block:
+        if "<title>github usage report</title>" not in block.lower():
             continue
         h1 = HTML_H1_RE.search(block)
         if not h1:
@@ -763,7 +776,7 @@ def scan_blob(path, data, allow_containers=True):
     if data is None:
         return []
     is_zip = data[:4] == b"PK\x03\x04"
-    is_pdf = data[:5] == b"%PDF-"
+    is_pdf = b"%PDF-" in data[:PDF_MAGIC_WINDOW]
     if len(data) > MAX_FILE_BYTES:
         # Oversized report containers fail closed for manual review; other
         # oversized files are skipped. Classify magic BEFORE the size skip so
@@ -780,11 +793,11 @@ def scan_blob(path, data, allow_containers=True):
         info = extract_xlsx(data)
         if info is None:
             return []  # ordinary zip: skipped
-        _sheet_names, cell_lines, is_report = info
+        sheet_names, cell_lines, is_report = info
         matches = []
         if is_report:
             matches.append(whole_file_match(path, "report-xlsx", data))
-        text = "\n".join(cell_lines)
+        text = "\n".join([*sheet_names, *cell_lines])
         for n, _trimmed, digest, roots in iter_abs_path_matches(text):
             matches.append(abs_path_match(path, n, digest, roots))
         return matches
@@ -854,8 +867,8 @@ def git_blob_prefix(sha, count=8):
 
 def handle_oversized(path, sha, oversized_sizes):
     """Fail closed on oversized report containers; skip/note other huge files."""
-    prefix = git_blob_prefix(sha)
-    if prefix[:4] == b"PK\x03\x04" or prefix[:5] == b"%PDF-":
+    prefix = git_blob_prefix(sha, PDF_MAGIC_WINDOW)
+    if prefix[:4] == b"PK\x03\x04" or b"%PDF-" in prefix:
         raise ScanError(
             f"{path}: oversized report container "
             f"({oversized_sizes[sha]} bytes > {MAX_FILE_BYTES}); inspect manually"
@@ -981,10 +994,10 @@ def run_file_paths(paths):
         if size > MAX_FILE_BYTES:
             try:
                 with open(path, "rb") as handle:
-                    prefix = handle.read(8)
+                    prefix = handle.read(PDF_MAGIC_WINDOW)
             except OSError as exc:
                 raise ScanError(f"cannot read {path}: {exc}") from exc
-            if prefix[:4] == b"PK\x03\x04" or prefix[:5] == b"%PDF-":
+            if prefix[:4] == b"PK\x03\x04" or b"%PDF-" in prefix:
                 raise ScanError(
                     f"{path}: oversized report container "
                     f"({size} bytes > {MAX_FILE_BYTES}); inspect manually"

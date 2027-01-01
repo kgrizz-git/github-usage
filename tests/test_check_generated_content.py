@@ -111,8 +111,7 @@ class ContentAwareScannerTests(unittest.TestCase):
         path = self.dir / name
         if isinstance(content, str):
             content = content.encode("utf-8")
-        # codeql[py/clear-text-storage-sensitive-data]
-        path.write_bytes(content)
+        path.write_bytes(content)  # codeql[py/clear-text-storage-sensitive-data]
         return path
 
     # abs-path positives
@@ -132,6 +131,8 @@ class ContentAwareScannerTests(unittest.TestCase):
             "C:" + "\\" + "<user>" + "\\" + "real",
             USERS + "/<user>/real/file.txt",
             TMP + "/.../real",
+            TMP + "/<user>secret",
+            TMP + "/...secret",
             "file:///" + "tmp" + "/file.txt",
         ]
         path = self.write("abs.txt", "\n".join(lines) + "\n")
@@ -199,6 +200,15 @@ class ContentAwareScannerTests(unittest.TestCase):
         buf = io.StringIO()
         export_json.write({}, buf)
         path = self.write("forecast.json", buf.getvalue().encode("utf-8"))
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("report-json", result.stderr)
+
+    def test_report_json_truncated_detected(self):
+        path = self.write(
+            "truncated.json",
+            '{"username": "octocat", "period": "current_month"',
+        )
         result = run_scanner(path)
         self.assertEqual(result.returncode, 1)
         self.assertIn("report-json", result.stderr)
@@ -334,6 +344,15 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("report-pdf", result.stderr)
 
+    @unittest.skipUnless(_fpdf_available() and _pypdf_available(), "fpdf and pypdf required")
+    def test_report_pdf_prefixed_header_detected(self):
+        buf = io.BytesIO()
+        export_pdf.write(load_report_data(), buf)
+        path = self.write("prefixed.pdf", b"junk prefix\n" + buf.getvalue())
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("report-pdf", result.stderr)
+
     def test_report_pdf_garbage_fail_closed(self):
         path = self.write("garbage.pdf", b"%PDF-1.4\nthis is not a pdf")
         result = run_scanner(path)
@@ -414,6 +433,16 @@ class ContentAwareScannerTests(unittest.TestCase):
         result = run_scanner(path)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
+
+    def test_report_html_uppercase_tags_detected(self):
+        content = (
+            "<HT" + "ML><HEAD><TITLE>GitHub Usage Report</TITLE></HEAD>"
+            "<BODY><H1>GitHub Usage Report for octocat</H1></BODY></" + "HTML>"
+        )
+        path = self.write("upper.html", content)
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("report-html", result.stderr)
 
     # generated-filename
 
