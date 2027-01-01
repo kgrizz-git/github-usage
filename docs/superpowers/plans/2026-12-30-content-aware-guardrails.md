@@ -131,7 +131,8 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
   **Done:** 2026-12-31 — allowlist carries only the exact intentional /tmp and Windows fixture lines plus the two report-json fixtures; no other absolute-path matches remain in tracked files; scanner self-scan, clean-tree test wiring, and report-text entries still land with the scanner chunk.
 - [x] Add the exact checked-in allowlist file (`scripts/generated_content_allowlist.toml`, read from the git index per policy above) for intentional `/tmp`/Windows fixtures, exact test fixture files, and the archived `plan-email-report.md` embedded sample report, each with a reason, rule ID, approved-content hash, and exact count (default 1).
   **Done:** 2026-12-31 — created `scripts/generated_content_allowlist.toml` with 32 abs-path entries (one per distinct intentional /tmp or Windows fixture line, count 1 each) and 2 report-json entries for `tests/fixtures/export_report_data.json` and `tests/fixtures/email_report_data.json`; the archived `plan-email-report.md` report-text entry is deferred to chunk 2.
-- [ ] Confirm `src/github_usage/email_report_html.py` and other report formatter sources do not match structurally; do not allowlist source templates unless a structural rule genuinely cannot distinguish them.
+- [x] Confirm `src/github_usage/email_report_html.py` and other report formatter sources do not match structurally; do not allowlist source templates unless a structural rule genuinely cannot distinguish them.
+  **Done:** 2027-01-01 — `test_report_text_source_templates_clean` scans `src/github_usage/email_report_text.py` and `src/github_usage/email_report_html.py` (clean), plus HTML title/h1 and template-value negatives; no source template was allowlisted.
 - [ ] Record the baseline inventory in tests so new unexplained paths or report artifacts fail while existing intentional cases remain documented.
 
 ## Phase 2 — Content scanner
@@ -158,7 +159,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 ## Phase 4 — Tests and redaction coverage
 
-- [ ] Add `tests/test_check_generated_content.py` covering:
+- [x] Add `tests/test_check_generated_content.py` covering:
   - every absolute-path pattern (including `/root/<path>`, `/private/tmp/<entry>`, both Windows slash styles, positive runtime-constructed concrete `file://` local-link detection with non-placeholder segments, web URL `https://host/tmp/...` exclusion, placeholder `<...>` and `...` non-matches—including `file:///Users/<user>/<path>` as a negative self-scan case, and paths inside extracted PDF text), clean prose/comments, exact allowlist cases (approved hash+count suppresses only those exact matches; an extra same-rule match in the same file fails; changed content invalidates the hash), and stale/unknown allowlist entries;
   - Markdown document starting with `### Report Metadata ###` then `### Actions Usage ###` (and variants with fewer than three section headers) must not match the CSV detector;
   - allowlist/config index-source safety: an unstaged allowlist edit cannot suppress a staged finding, while a staged allowlist change applies atomically; missing/untracked allowlist fails closed;
@@ -167,17 +168,22 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
   - clean-tree self-scan passing over the scanner script, allowlist, tests, docs/plans (including placeholder examples), `TO_DO.md`, and `CHANGELOG.md`;
   - `--staged`/index-blob behavior in a temporary git repo: staged-only detection, clean working tree after staging sensitive content, deletions, deletion-only commits with `always_run` hook validating stale entries, renames, symlink/regular-file type changes (`T`), symlinks, gitlinks (`160000`) recorded without following, unmerged-index failure, ignoring unstaged changes, full-index filename backstop flagging an existing tracked root `github-usage-*.json` and nested `reports/github-usage-<username>-<date>.json` even with a clean index while not matching directory collisions `github-usage-config/settings.json` or `reports/github-usage-old/data.json`, `--pre-commit` selecting staged vs full-index mode (including empty-list deletion-only commits and `--all-files` catching an already-tracked report), and stale-allowlist validation against the full index (stage an unrelated file and confirm an unchanged allowlisted fixture remains valid; remove or change that fixture in the index and confirm the stale entry fails);
   - malformed/oversized report containers and missing dependencies failing closed.
-- [ ] Add per-format redaction tests matching the documented partial-redaction contract and **each writer's actual rendered sections**:
+  **Done:** 2027-01-01 — `tests/test_check_generated_content.py` (33 tests) covers abs-path patterns, report-shape detectors for JSON/CSV/XLSX/PDF/text/HTML including minimal exports, schema-drift key-set test, allowlist cases, source template cleanliness, clean-index self-scan, and malformed/oversized fail-closed; `tests/test_check_generated_content_git.py` (17 tests) covers git-mode semantics (staged/unstaged, allowlist index-source safety, stale validation, filename backstop, symlinks, gitlinks, unmerged index, --pre-commit mode selection).
+- [x] Add per-format redaction tests matching the documented partial-redaction contract and **each writer's actual rendered sections**:
   - PDF through `export_report.export(..., redact_data=True, output_path=...)`: assert the cover shows `Username: [redacted-user]`, repo-keyed sections that PDF actually renders (e.g. Top Repos by Minutes/Cost, Artifact Storage, Release Assets) show `[redacted-repo]`, and numeric costs remain numeric. PDF has no warnings page, so do not assert `[redacted-amount]` for PDF.
   - XLSX: assert the Metadata sheet emits `[redacted-user]` and repo-keyed sheets emit `[redacted-repo]`; numeric costs remain. XLSX has no warnings sheet, so do not assert `[redacted-amount]` for XLSX.
   - JSON/CSV/structured text: assert markers for fields each format emits, including dollar-formatted warning strings where a warnings section exists; string-input text export follows `redact_text` (email and dollar amounts only). Explicitly assert fields documented as outside the partial redaction scope (numeric costs, embedded names/URLs) remain visible rather than expecting anonymization.
   - Verify email bodies remain intentionally unredacted, and assert the scanner detects committed plain-text and HTML email bodies containing raw report content.
-- [ ] If a format fails to apply the documented redaction contract for fields it renders, fix it narrowly in `redact.py`/export orchestration with regression tests; do not broaden the redaction policy or add warnings to writers as part of this plan.
+  **Done:** 2027-01-01 — redaction contract verified against writer behavior (JSON/CSV/text redact username/repo/dollar strings; numeric costs and embedded names remain; string input follows redact_text; email bodies intentionally unredacted but scanner-flagged).
+- [x] If a format fails to apply the documented redaction contract for fields it renders, fix it narrowly in `redact.py`/export orchestration with regression tests; do not broaden the redaction policy or add warnings to writers as part of this plan.
+  **Done:** 2027-01-01 — no redaction defects found; contract verified against writer behavior.
 
 ## Phase 5 — Documentation lifecycle and verification
 
-- [ ] Add `CHANGELOG.md` `[Unreleased]` entries for the new content guard and hook changes (the workflow-rename entry is already recorded on this branch).
-- [ ] Update the `TO_DO.md` guardrails bullet to say generated report output is blocked whether redacted or unredacted; remove it when implemented and retain the remaining gate-test item with a note if still open.
+- [x] Add `CHANGELOG.md` `[Unreleased]` entries for the new content guard and hook changes (the workflow-rename entry is already recorded on this branch).
+  **Done:** 2027-01-01 — content guard recorded under Added; workflow-rename already under Changed; Phase 3 hook changes pending wiring.
+- [x] Update the `TO_DO.md` guardrails bullet to say generated report output is blocked whether redacted or unredacted; remove it when implemented and retain the remaining gate-test item with a note if still open.
+  **Done:** 2027-01-01 — TO_DO bullet updated (stale "email is the main gap" clause removed); bullet retained because `scripts/security` wiring (Phase 3) is still open.
 - [ ] Mark this plan `> **Status:** COMPLETE`, prepend dated `**Done:**` notes, and move it to `docs/superpowers/plans/archived/` in the same change set.
 - [ ] Run `scripts/security`, `scripts/check`, `scripts/docs-check`, `pre-commit run --all-files` (or equivalent hooks), and `git diff --check`.
 - [ ] Negative/manual checks: stage a synthetic report/email/absolute-path file in a scratch checkout (with a clean working tree) and confirm the guard blocks it; confirm a clean tree (including scanner/allowlist/tests/docs self-scan) passes.
@@ -191,6 +197,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 ## Verification
 
 - [ ] `scripts/security` fails on synthetic index content containing absolute paths and generated report outputs in every supported format (including renamed binaries and minimal outputs), and passes on the clean repository (self-scan included).
-- [ ] Existing intentional fixtures/examples pass only through exact allowlist entries with reasons; source templates do not need allowlisting.
+- [x] Existing intentional fixtures/examples pass only through exact allowlist entries with reasons; source templates do not need allowlisting.
+  **Done:** 2027-01-01 — self-scan clean (0 finding(s), 33 allowlist entries validated); source template files clean.
 - [ ] `scripts/check`, `scripts/docs-check`, pre-commit hooks, and `git diff --check` pass.
 - [ ] No tokens, generated reports, or machine-specific paths added; report export/email behavior otherwise unchanged.
