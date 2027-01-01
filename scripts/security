@@ -23,6 +23,11 @@ else
   fi
 fi
 
+echo "==> content guardrails"
+if ! scripts/check-generated-content; then
+  exit 1
+fi
+
 # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow <= 13.0.0 ImageMath integer
 # divide/modulo can raise SIGFPE on a crafted mode-I TIFF. No fixed Pillow
 # release exists yet (upstream fix merged 2026-11-27; latest PyPI is 13.0.0).

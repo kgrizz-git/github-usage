@@ -34,9 +34,11 @@ Run local security checks:
 scripts/security
 ```
 
-The public GitHub repository also uses GitHub code scanning with CodeQL default setup. The `Security` workflow's `Repository security checks` job runs `scripts/security` (also runnable locally) for repository-level checks without uploading SARIF: Gitleaks, `pip-audit`, Bandit, and the Pillow image-usage guard. Its separate `Known-vulnerable actions (zizmor)` job fails on GitHub Actions references with known security advisories (including SHA-pinned actions, which Dependabot alerts do not cover).
+The public GitHub repository also uses GitHub code scanning with CodeQL default setup. The `Security` workflow's `Repository security checks` job runs `scripts/security` (also runnable locally) for repository-level checks without uploading SARIF: Gitleaks, the content-aware generated-report/path guard (`scripts/check-generated-content`), the Pillow image-usage guard, `pip-audit`, and Bandit. Its separate `Known-vulnerable actions (zizmor)` job fails on GitHub Actions references with known security advisories (including SHA-pinned actions, which Dependabot alerts do not cover).
 
 `scripts/security` audits the full locked dependency set from `uv.lock` (all extras) when `uv` is installed; without `uv` it audits the current Python environment instead.
+
+The pre-commit `check-generated-content` hook runs the same scanner in `--pre-commit` mode: staged-only filename lists use staged mode, while empty lists (deletion-only commits) or non-staged filename sets (`--all-files`, explicit `--files`) use full-index mode.
 
 Run documentation checks:
 

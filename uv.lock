@@ -474,6 +474,7 @@ dev = [
     { name = "coverage" },
     { name = "pip-audit" },
     { name = "pre-commit" },
+    { name = "pypdf" },
     { name = "radon" },
     { name = "ruff" },
 ]
@@ -506,6 +507,7 @@ requires-dist = [
     { name = "openpyxl", marker = "extra == 'test-xlsx'", specifier = ">=3.1" },
     { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.7" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.7" },
+    { name = "pypdf", marker = "extra == 'dev'", specifier = ">=6.21.4" },
     { name = "pypdf", marker = "extra == 'test-pdf'", specifier = ">=6.21.4" },
     { name = "radon", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },

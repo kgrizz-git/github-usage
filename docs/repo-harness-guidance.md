@@ -143,6 +143,7 @@ Suggested `scripts/security` contents:
 gitleaks detect --source . --redact
 pip-audit
 bandit -r src
+scripts/check-generated-content
 ```
 
 Adjust these commands after the package and dependency manager are chosen. For example, if the repo uses `uv`, run audits against the locked environment rather than an ad hoc install.

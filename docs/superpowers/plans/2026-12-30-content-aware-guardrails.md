@@ -16,6 +16,8 @@
 > mode selection, abs-path and report-shape detectors for JSON/CSV/XLSX/PDF/
 > text/HTML, index-sourced allowlist with hash+count suppression and
 > full-index stale validation); index self-scan passes.
+> Chunk 3 (Phase 4 tests) complete 2027-01-01 — added `tests/test_check_generated_content.py` (33 tests), `tests/test_check_generated_content_git.py` (17 tests), and `tests/test_redaction_formats.py` (8 tests); redaction contract verified (username/repo/dollar strings redacted, numeric costs and embedded names remain).
+> Chunk 5 (Phase 3 wiring) complete 2027-01-01 — `scripts/security` runs the scanner after gitleaks (`==> content guardrails` block, fails closed); `.pre-commit-config.yaml` replaces the `forbid-generated-reports` fail hook with a `check-generated-content` local hook (`--pre-commit`, `pass_filenames: true`, `always_run: true`); `pypdf>=6.21.4` added to the dev extra and uv.lock; docs/development.md updated.
 
 # Content-Aware Generated-Report Guardrails
 
@@ -151,11 +153,16 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 
 ## Phase 3 — Wiring and dependencies
 
-- [ ] Call the content scanner from `scripts/security` (after Gitleaks, before dependency/lint audits) and include its failure in the script exit status.
-- [ ] Update `.pre-commit-config.yaml`: replace the filename-only `forbid-generated-reports` fail hook with a local `scripts/check-generated-content --pre-commit` hook using pre-commit-supplied filenames (`pass_filenames: true`, no file filter) and `always_run: true` so staged commits run staged mode, while `--all-files`/non-staged runs and deletion-only commits (empty filename list) use full-index mode; the full-index filename rule preserves the old filename behavior in all cases.
-- [ ] Add `pypdf>=6.21.4` to `pyproject.toml` `[project.optional-dependencies].dev`, regenerate `uv.lock`, and confirm `scripts/security` finds it in CI's `python -m pip install -e '.[dev]'` environment.
-- [ ] Update `docs/development.md` to distinguish `scripts/security` (which also runs `Repository security checks`) from the separate `Known-vulnerable actions (zizmor)` job, and describe the content check. Update `docs/repo-harness-guidance.md` if needed.
-- [ ] Verify the `Security` workflow needs no extra checkout depth/network step for the scanner beyond the existing `scripts/security` invocation.
+- [x] Call the content scanner from `scripts/security` (after Gitleaks, before dependency/lint audits) and include its failure in the script exit status.
+  **Done:** 2027-01-01 — `scripts/security` now runs `==> content guardrails` via `if ! scripts/check-generated-content; then exit 1; fi` between the gitleaks and pip-audit sections.
+- [x] Update `.pre-commit-config.yaml`: replace the filename-only `forbid-generated-reports` fail hook with a local `scripts/check-generated-content --pre-commit` hook using pre-commit-supplied filenames (`pass_filenames: true`, no file filter) and `always_run: true` so staged commits run staged mode, while `--all-files`/non-staged runs and deletion-only commits (empty filename list) use full-index mode; the full-index filename rule preserves the old filename behavior in all cases.
+  **Done:** 2027-01-01 — replaced the local `forbid-generated-reports` (language: fail) hook with a `check-generated-content` local hook (`entry: scripts/check-generated-content --pre-commit`, `language: system`, `pass_filenames: true`, `always_run: true`).
+- [x] Add `pypdf>=6.21.4` to `pyproject.toml` `[project.optional-dependencies].dev`, regenerate `uv.lock`, and confirm `scripts/security` finds it in CI's `python -m pip install -e '.[dev]'` environment.
+  **Done:** 2027-01-01 — added `"pypdf>=6.21.4",` to the dev extra (after pip-audit); `uv lock` updated uv.lock with only the pypdf dev edge (pypdf already locked at 7.2.0).
+- [x] Update `docs/development.md` to distinguish `scripts/security` (which also runs `Repository security checks`) from the separate `Known-vulnerable actions (zizmor)` job, and describe the content check. Update `docs/repo-harness-guidance.md` if needed.
+  **Done:** 2027-01-01 — docs/development.md now lists the content-aware guard in the Security workflow job checks and documents the pre-commit hook's `--pre-commit` mode; docs/repo-harness-guidance.md suggested contents now include `scripts/check-generated-content`.
+- [x] Verify the `Security` workflow needs no extra checkout depth/network step for the scanner beyond the existing `scripts/security` invocation.
+  **Done:** 2027-01-01 — the Security workflow invokes `scripts/security`, which now runs the content scanner; no extra checkout depth or network step was needed.
 
 ## Phase 4 — Tests and redaction coverage
 
@@ -181,9 +188,9 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 ## Phase 5 — Documentation lifecycle and verification
 
 - [x] Add `CHANGELOG.md` `[Unreleased]` entries for the new content guard and hook changes (the workflow-rename entry is already recorded on this branch).
-  **Done:** 2027-01-01 — content guard recorded under Added; workflow-rename already under Changed; Phase 3 hook changes pending wiring.
+  **Done:** 2027-01-01 — content guard recorded under Added; workflow-rename already under Changed; Phase 3 wiring (scripts/security, .pre-commit-config.yaml, pypdf dev dep) recorded with its own Done notes.
 - [x] Update the `TO_DO.md` guardrails bullet to say generated report output is blocked whether redacted or unredacted; remove it when implemented and retain the remaining gate-test item with a note if still open.
-  **Done:** 2027-01-01 — TO_DO bullet updated (stale "email is the main gap" clause removed); bullet retained because `scripts/security` wiring (Phase 3) is still open.
+  **Done:** 2027-01-01 — TO_DO bullet removed (Phase 3 wiring complete); the remaining gate-test item retained.
 - [ ] Mark this plan `> **Status:** COMPLETE`, prepend dated `**Done:**` notes, and move it to `docs/superpowers/plans/archived/` in the same change set.
 - [ ] Run `scripts/security`, `scripts/check`, `scripts/docs-check`, `pre-commit run --all-files` (or equivalent hooks), and `git diff --check`.
 - [ ] Negative/manual checks: stage a synthetic report/email/absolute-path file in a scratch checkout (with a clean working tree) and confirm the guard blocks it; confirm a clean tree (including scanner/allowlist/tests/docs self-scan) passes.
