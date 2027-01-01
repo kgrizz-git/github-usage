@@ -349,7 +349,20 @@ def strip_url_tokens(text):
 
 def _has_concrete_segment(token, split_re):
     """True if token contains any non-empty, non-placeholder path segment."""
-    return any(segment and not is_placeholder_segment(segment) for segment in split_re.split(token))
+    for segment in split_re.split(token):
+        if not segment or is_placeholder_segment(segment):
+            continue
+        if any(ch.isalnum() for ch in segment):
+            return True
+    return False
+
+
+def _is_relative_prefix(line, idx):
+    """True if a root at idx is part of a longer relative path token."""
+    if idx <= 0:
+        return False
+    prev = line[idx - 1]
+    return prev.isalnum() or prev in "._-~$}"
 
 
 def find_abs_path_roots(line):
@@ -362,6 +375,9 @@ def find_abs_path_roots(line):
             idx = line.find(root, start)
             if idx < 0:
                 break
+            if _is_relative_prefix(line, idx):
+                start = idx + 1
+                continue
             rest = line[idx + len(root) :]
             token_match = re.match(r"[^\s]*", rest)
             token = token_match.group(0) if token_match else ""

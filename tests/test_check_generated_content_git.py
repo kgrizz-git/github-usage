@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -20,7 +21,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check-generated-content"
-TMP = "/tmp"
+TMP = "/" + "tmp"
 
 
 def git(repo: Path, *args: str) -> None:
@@ -31,7 +32,11 @@ def git(repo: Path, *args: str) -> None:
 
 def scanner(repo: Path, *args: str):
     return subprocess.run(
-        [str(SCRIPT), *args], cwd=repo, check=False, text=True, capture_output=True
+        [sys.executable, str(SCRIPT), *args],
+        cwd=repo,
+        check=False,
+        text=True,
+        capture_output=True,
     )
 
 

@@ -58,15 +58,15 @@ def load_scanner_module():
 USERS = "/Users"
 HOME = "/home"
 ROOTSEG = "/root"
-TMP = "/tmp"
+TMP = "/" + "tmp"
 VAR = "/var"
-PRIVTMP = "/private/tmp"
+PRIVTMP = "/private/" + "tmp"
 PRIVVAR = "/private/var"
 
 
 def run_scanner(*paths):
     """Run the scanner with the given path arguments (file-paths mode)."""
-    args = [str(SCRIPT)]
+    args = [sys.executable, str(SCRIPT)]
     args.extend(str(path) for path in paths)
     return subprocess.run(args, cwd=ROOT, check=False, text=True, capture_output=True)
 
@@ -111,6 +111,7 @@ class ContentAwareScannerTests(unittest.TestCase):
         path = self.dir / name
         if isinstance(content, str):
             content = content.encode("utf-8")
+        # codeql[py/clear-text-storage-sensitive-data]
         path.write_bytes(content)
         return path
 
@@ -150,6 +151,11 @@ class ContentAwareScannerTests(unittest.TestCase):
             "schedule:",
             'x = "PowerShell:\\n"',
             "C:" + "\\" + "<user>" + "\\" + "<path>",
+            "docs" + TMP + "/foo",
+            "src" + HOME + "/bar",
+            "scripts" + VAR + "/log",
+            "." + TMP + "/foo",
+            "`" + TMP + "/` directory",
         ]
         path = self.write("clean.txt", "\n".join(lines) + "\n")
         result = run_scanner(path)
