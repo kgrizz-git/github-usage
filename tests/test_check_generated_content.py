@@ -127,6 +127,10 @@ class ContentAwareScannerTests(unittest.TestCase):
             PRIVVAR + "/data",
             "C:" + "\\" + "Program Files" + "\\" + "python.exe",
             "C:" + "/" + "Program Files" + "/" + "python.exe",
+            "C:" + "\\\\" + "Users" + "\\\\" + "alice" + "\\\\" + "file.txt",
+            "C:" + "\\" + "<user>" + "\\" + "real",
+            USERS + "/<user>/real/file.txt",
+            TMP + "/.../real",
             "file:///" + "tmp" + "/file.txt",
         ]
         path = self.write("abs.txt", "\n".join(lines) + "\n")
@@ -145,7 +149,7 @@ class ContentAwareScannerTests(unittest.TestCase):
             "file:///Users/<user>/<path>",
             "schedule:",
             'x = "PowerShell:\\n"',
-            'x = "C:' + "\\\\" + 'Program Files"',
+            "C:" + "\\" + "<user>" + "\\" + "<path>",
         ]
         path = self.write("clean.txt", "\n".join(lines) + "\n")
         result = run_scanner(path)
@@ -373,6 +377,15 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
 
+    def test_report_text_hash_covers_full_block(self):
+        scanner = load_scanner_module()
+        body = format_report_email(load_report_data())
+        baseline = scanner.detect_report_text_findings(body)
+        mutated = scanner.detect_report_text_findings(body + "\nExtra private tail line\n")
+        self.assertEqual(len(baseline), 1)
+        self.assertEqual(len(mutated), 1)
+        self.assertNotEqual(baseline[0]["hash"], mutated[0]["hash"])
+
     # report-html
 
     def test_report_html_full_email(self):
@@ -437,6 +450,28 @@ class ContentAwareScannerTests(unittest.TestCase):
         ):
             scanner.extract_pdf_text(b"%PDF-1.4\n")
         self.assertIn("pypdf", str(ctx.exception))
+
+    def test_malformed_zip_container_fails_closed(self):
+        scanner = load_scanner_module()
+        with self.assertRaises(scanner.ScanError):
+            scanner.extract_xlsx(b"PK\x03\x04not-a-zip")
+
+    def test_parse_allowlist_rejects_unknown_rule_and_duplicates(self):
+        scanner = load_scanner_module()
+        digest = "a" * 64
+        unknown = (
+            'entries = [{ path = "x", rule = "bogus", hash = "' + digest + '", reason = "r" }]'
+        ).encode()
+        with self.assertRaises(scanner.ScanError):
+            scanner.parse_allowlist(unknown)
+        duplicate = (
+            "entries = [\n"
+            f'{{ path = "x", rule = "abs-path", hash = "{digest}", reason = "r" }},\n'
+            f'{{ path = "x", rule = "abs-path", hash = "{digest}", reason = "r" }}\n'
+            "]"
+        ).encode()
+        with self.assertRaises(scanner.ScanError):
+            scanner.parse_allowlist(duplicate)
 
     # self-scan
 

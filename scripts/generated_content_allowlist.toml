@@ -1,5 +1,5 @@
 # Allowlist for the content-aware generated-report guardrails
-# (see docs/superpowers/plans/2026-12-30-content-aware-guardrails.md).
+# (see docs/superpowers/plans/archived/2026-12-30-content-aware-guardrails.md).
 #
 # Schema: a list of entries under the top-level `entries` key. Each entry is
 # a table with:
@@ -235,6 +235,20 @@ hash = "ff6bc53093018afc4e131120a04b094d8f329a5d069799649289c97b15a63342"
 count = 1
 reason = "intentional Windows path fixture in windows install commands test"
 
+[[entries]]
+path = "tests/test_windows_install_commands.py"
+rule = "abs-path"
+hash = "327a6f3c6d99e060bc0983a510aa4f41ed2074660d2b587cfe91cf8eb7b5e889"
+count = 1
+reason = "intentional escaped Windows path fixture in windows install commands test"
+
+[[entries]]
+path = "tests/test_windows_install_commands.py"
+rule = "abs-path"
+hash = "1b1118ec3e4d7f10c73916ffc5afcb8412bb1462afd445901ffd1e58fbd3fd28"
+count = 1
+reason = "intentional escaped Windows path fixture in windows install commands test"
+
 
 [[entries]]
 path = "tests/fixtures/export_report_data.json"
@@ -253,6 +267,6 @@ reason = "report-shaped test fixture"
 [[entries]]
 path = "docs/superpowers/plans/archived/plan-email-report.md"
 rule = "report-text"
-hash = "a55474d49250b1b37b73e0311fe94a16c96182251c68904f5922c02fb95bae6e"
+hash = "580596e73fa9fcdde9a8f06d6d730b56db6b187d790b7903f29d90aa18e06361"
 count = 1
 reason = "archived plan embedded sample report"

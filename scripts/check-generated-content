@@ -4,7 +4,7 @@
 Scans git index blobs (default mode) or staged blobs (--staged) for
 generated report shapes and machine-local absolute paths, and validates
 the checked-in allowlist. See
-docs/superpowers/plans/2026-12-30-content-aware-guardrails.md.
+docs/superpowers/plans/archived/2026-12-30-content-aware-guardrails.md.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ FILENAME_RE = re.compile(r"(^|/)github-usage-[^/]*\.json$")
 URL_TOKEN_RE = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 WINDOWS_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
 TEXT_TITLE_RE = re.compile(r"^GitHub Usage Report for (.+)$")
+REPORT_TEXT_FENCE_RE = re.compile(r"^\s*(?:```|~~~)\s*$")
 HTML_BLOCK_RE = re.compile(r"<html[^>]*>.*?</html>", re.DOTALL)
 HTML_H1_RE = re.compile(r"<h1>GitHub Usage Report for (.+?)</h1>")
 
@@ -346,9 +347,15 @@ def strip_url_tokens(text):
     return URL_TOKEN_RE.sub(repl, text)
 
 
+def _has_concrete_segment(token, split_re):
+    """True if token contains any non-empty, non-placeholder path segment."""
+    return any(segment and not is_placeholder_segment(segment) for segment in split_re.split(token))
+
+
 def find_abs_path_roots(line):
     """Return the set of abs-path roots matched in a single line."""
     roots = set()
+    slash_re = re.compile(r"/+")
     for root in POSIX_ROOTS:
         start = 0
         while True:
@@ -356,14 +363,17 @@ def find_abs_path_roots(line):
             if idx < 0:
                 break
             rest = line[idx + len(root) :]
-            match = re.match(r"[^/\s]+", rest)
-            if match and not is_placeholder_segment(match.group(0)):
+            token_match = re.match(r"[^\s]*", rest)
+            token = token_match.group(0) if token_match else ""
+            if _has_concrete_segment(token, slash_re):
                 roots.add(root.rstrip("/"))
             start = idx + 1
+    slash_or_backslash_re = re.compile(r"[\\/]+")
     for match in WINDOWS_DRIVE_RE.finditer(line):
         rest = line[match.end() :]
-        seg = re.match(r"[^\\/\\s]+", rest)
-        if seg and not is_placeholder_segment(seg.group(0)):
+        token_match = re.match(r"[^\s]*", rest)
+        token = token_match.group(0) if token_match else ""
+        if _has_concrete_segment(token, slash_or_backslash_re):
             roots.add("<windows-drive>")
     return roots
 
@@ -428,6 +438,8 @@ def detect_csv(data):
         return False
     if text.startswith("\ufeff"):
         text = text[1:]
+    with contextlib.suppress(OverflowError, ValueError):
+        csv_module.field_size_limit(max(csv_module.field_size_limit(), MAX_FILE_BYTES))
     try:
         rows = list(csv_module.reader(io_module.StringIO(text)))
     except Exception:
@@ -479,7 +491,12 @@ def detect_report_text_findings(text):
         )
         if not ok:
             continue
-        span_lines = [line.rstrip() for line in lines[i : i + 4]]
+        end = len(lines)
+        for j in range(i + 1, len(lines)):
+            if REPORT_TEXT_FENCE_RE.match(lines[j]):
+                end = j
+                break
+        span_lines = [line.rstrip() for line in lines[i:end]]
         span = "\n".join(span_lines).rstrip()
         digest = sha256_text(span)
         results.append(

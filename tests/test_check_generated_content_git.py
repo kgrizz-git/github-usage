@@ -69,6 +69,33 @@ class GitModeScannerTests(unittest.TestCase):
         self.addCleanup(stack.close)
         self.repo = stack.enter_context(temporary_git_repo())
 
+    def test_missing_allowlist_fails_closed(self):
+        allow = self.repo / "scripts" / "generated_content_allowlist.toml"
+        allow.unlink()
+        git(self.repo, "add", "-A")
+        result = scanner(self.repo)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing from the git index", result.stderr)
+
+    def test_allowlist_count_suppresses_only_approved_occurrences(self):
+        sensitive = self.repo / "dup.txt"
+        sensitive.write_text(
+            TMP + "/scratch/dup.txt\n" + TMP + "/scratch/dup.txt\n", encoding="utf-8"
+        )
+        git(self.repo, "add", "dup.txt")
+        digest = abs_path_hash(TMP + "/scratch/dup.txt")
+        allow = self.repo / "scripts" / "generated_content_allowlist.toml"
+        allow.write_text(
+            "[[entries]]\n"
+            'path = "dup.txt"\nrule = "abs-path"\n'
+            f'hash = "{digest}"\ncount = 1\nreason = "test"\n',
+            encoding="utf-8",
+        )
+        git(self.repo, "add", "scripts/generated_content_allowlist.toml")
+        result = scanner(self.repo, "--staged")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("abs-path", result.stderr)
+
     # staged-only detection: index blob is scanned, working tree ignored
 
     def test_staged_only_detection(self):
