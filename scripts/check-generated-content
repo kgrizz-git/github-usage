@@ -575,15 +575,15 @@ def extract_xlsx(data):
         zf = zipfile.ZipFile(io.BytesIO(data))
     except Exception as exc:
         _xlsx_fail(f"cannot open zip: {exc}")
+    names = set(zf.namelist())
+    if "xl/workbook.xml" not in names:
+        return None
     infos = zf.infolist()
     if len(infos) > MAX_ZIP_MEMBERS:
         _xlsx_fail(f"too many zip members ({len(infos)} > {MAX_ZIP_MEMBERS})")
     total = sum(info.file_size for info in infos)
     if total > MAX_ZIP_UNCOMPRESSED:
         _xlsx_fail(f"zip uncompressed size exceeds cap ({total} > {MAX_ZIP_UNCOMPRESSED})")
-    names = set(zf.namelist())
-    if "xl/workbook.xml" not in names:
-        return None
     try:
         wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
     except Exception as exc:
@@ -798,7 +798,14 @@ def scan_blob(path, data, allow_containers=True):
     if is_pdf:
         if not allow_containers:
             return []
-        text = extract_pdf_text(data)
+        try:
+            text = extract_pdf_text(data)
+        except ScanError:
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise
+            return scan_text_blob(path, data)
         matches = []
         if is_pdf_report(text):
             matches.append(whole_file_match(path, "report-pdf", data))

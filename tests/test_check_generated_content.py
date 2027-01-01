@@ -358,6 +358,18 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
 
+    def test_large_non_workbook_zip_skipped(self):
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            for index in range(250):
+                archive.writestr(f"file{index}.txt", "hi\n")
+        path = self.write("large.zip", buf.getvalue())
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+
     # report-pdf
 
     @unittest.skipUnless(_fpdf_available() and _pypdf_available(), "fpdf and pypdf required")
@@ -379,10 +391,18 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertIn("report-pdf", result.stderr)
 
     def test_report_pdf_garbage_fail_closed(self):
-        path = self.write("garbage.pdf", b"%PDF-1.4\nthis is not a pdf")
+        path = self.write("garbage.pdf", b"%PDF-1.4\n" + b"\x00\xff\xfe" * 8)
         result = run_scanner(path)
         self.assertEqual(result.returncode, 1)
         self.assertIn("error", result.stderr)
+
+    def test_text_mentioning_pdf_marker_is_text_scanned(self):
+        content = b"%PDF- is a file signature\n" + (TMP + "/scratch/foo\n").encode()
+        path = self.write("mentions-pdf.txt", content)
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("abs-path", result.stderr)
+        self.assertNotIn("malformed PDF", result.stderr)
 
     def test_report_pdf_oversized_fail_closed(self):
         path = self.write("big.pdf", b"%PDF-" + b"%" * (11 * 1024 * 1024))
