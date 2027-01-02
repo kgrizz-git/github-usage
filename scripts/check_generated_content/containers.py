@@ -239,14 +239,21 @@ def extract_pdf_text(data):
     if page_count > MAX_PDF_PAGES:
         raise PdfHardError(f"PDF has too many pages ({page_count} > {MAX_PDF_PAGES})")
     parts = []
+    cumulative = 0
     try:
-        for page in pages:
-            parts.append(page.extract_text() or "")
+        for index, page in enumerate(pages):
+            page_text = page.extract_text() or ""
+            parts.append(page_text)
+            cumulative += len(page_text.encode("utf-8"))
+            if index > 0:
+                cumulative += 1  # the "\n" separator join inserts
+            if cumulative > MAX_PDF_TEXT_BYTES:
+                raise PdfHardError("PDF extracted text exceeds size cap")
+    except PdfHardError:
+        raise
     except Exception as exc:
         raise PdfHardError(f"PDF text extraction failed: {exc}") from exc
     text = "\n".join(parts)
-    if len(text.encode("utf-8")) > MAX_PDF_TEXT_BYTES:
-        raise PdfHardError("PDF extracted text exceeds size cap")
     return text
 
 

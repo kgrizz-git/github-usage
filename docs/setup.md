@@ -13,9 +13,10 @@ For a classic personal access token, use the `user` scope for user-level billing
 
 ## Installation options
 
-Run checkout commands from the repository root. `./start.sh`, setup, and the check scripts use `.venv/bin/python`; `scripts/python` creates this environment if necessary. Install extras with that interpreter:
+Run checkout commands from the repository root. `./start.sh`, setup, and the check scripts use `.venv/bin/python`; create this environment first with `python3 -m venv .venv` (a fresh checkout has none, and `scripts/python` falls back to the invoking interpreter only for CI-style tooling). Install extras with that interpreter:
 
 ```sh
+python3 -m venv .venv
 scripts/python -m pip install -e .
 ./start.sh report --help
 ```

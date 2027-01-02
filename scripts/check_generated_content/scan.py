@@ -37,6 +37,8 @@ def scan_text_blob(path, data):
     """Scan a text blob (BOM-aware UTF-8/16/32) for abs paths and report shapes."""
     matches = []
     text = decode_text_bytes(data)
+    if text.startswith("\ufeff"):
+        text = text[1:]
     for n, _trimmed, digest, roots in iter_abs_path_matches(text):
         matches.append(abs_path_match(path, n, digest, roots))
     if detect_json(data):
@@ -103,10 +105,10 @@ def scan_blob(path, data, allow_containers=True):
         )
     if is_zip:
         if not allow_containers:
-            return []  # symlink blobs are text-only
+            return scan_text_blob(path, data)  # symlink blobs are text-only
         return _scan_zip_blob(path, data)
     if is_pdf:
         if not allow_containers:
-            return []
+            return scan_text_blob(path, data)  # symlink blobs are text-only
         return _scan_pdf_blob(path, data)
     return scan_text_blob(path, data)

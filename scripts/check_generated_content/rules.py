@@ -27,7 +27,6 @@ WINDOWS_DRIVE_RE = re.compile(r"[A-Za-z]:[\\/]")
 GENUINE_PDF_HEADER_RE = re.compile(rb"(?:^|\n)%PDF-\d", re.M)
 TEXT_TITLE_RE = re.compile(r"^GitHub Usage Report for (.+)$")
 REPORT_TEXT_FENCE_RE = re.compile(r"^\s*(?:```|~~~)\s*$")
-HTML_BLOCK_RE = re.compile(r"<html[^>]*>.*?</html>", re.DOTALL | re.IGNORECASE)
 HTML_H1_RE = re.compile(r"<h1[^>]*>GitHub Usage Report for (.+?)</h1>", re.DOTALL | re.IGNORECASE)
 PDF_MAGIC_WINDOW = 1024
 

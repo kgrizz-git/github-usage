@@ -22,7 +22,7 @@
 #   report-text, report-html: one match per detected embedded report block;
 #     canonical span is the matched block (defined by the scanner); hash is
 #     SHA-256 of the newline-normalized block text.
-# report-text/report-html entries are added when the corresponding scanner support lands.
+# report-text/report-html entries are supported; add exact block hashes here.
 
 
 [[entries]]

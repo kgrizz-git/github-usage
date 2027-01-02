@@ -83,8 +83,7 @@ def _has_concrete_segment(token, split_re):
     for segment in split_re.split(token):
         if not segment or is_placeholder_segment(segment):
             continue
-        if any(ch.isalnum() for ch in segment):
-            return True
+        return True
     return False
 
 
@@ -101,30 +100,40 @@ ESCAPE_TAIL_RE = re.compile(
     r"|\\[0-7]{1,3}|\\N\{[^}]*\}|\\e)$"
 )
 CSI_TAIL_RE = re.compile(r"(?:\x1b|\\[eE]|\\0?33|\\x1[bB]|\\u001[bB])\[[0-9;]*[A-Za-z]?$")
+ESCAPE_FINDER_RE = re.compile(
+    r"(?:\x1b|\\[eE]|\\0?33|\\x1[bB]|\\u001[bB])\[[0-9;]*[A-Za-z]?"
+    r"|\\[0-7]{1,3}|\\x[0-9a-fA-F]{1,2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}"
+    r"|\\N\{[^}]*\}|\\[nrtbfv0a'\"\\]|\\e"
+)
 
 
-def _escape_boundary(line, idx):
+def _escape_ends(line):
+    """Return positions where an escape sequence or color code ends in line."""
+    return {match.end() for match in ESCAPE_FINDER_RE.finditer(line)}
+
+
+def _escape_boundary(line, idx, escape_ends):
     """True if an escape sequence or terminal color code ends right before idx.
 
     Saved logs quote newlines/tabs as \\n/\\t and wrap text in ANSI color
     codes; a path after such a separator is machine-local even when the
-    preceding character looks like a relative-path prefix.
+    preceding character looks like a relative-path prefix. Boundaries are
+    precomputed once per line so repeated root checks stay linear.
     """
     if idx <= 0:
         return False
-    prefix = line[:idx]
-    return bool(ESCAPE_TAIL_RE.search(prefix) or CSI_TAIL_RE.search(prefix))
+    return idx in escape_ends
 
 
-def _windows_drive_boundary(line, start):
+def _windows_drive_boundary(line, start, escape_ends):
     if start <= 0:
         return True
     prev = line[start - 1]
     prev_blocking = (prev.isascii() and prev.isalnum()) or prev == "_"
-    return not prev_blocking or _escape_boundary(line, start)
+    return not prev_blocking or _escape_boundary(line, start, escape_ends)
 
 
-def _posix_root_hits(line, root):
+def _posix_root_hits(line, root, escape_ends):
     """Yield concrete-segment hits for one POSIX root marker."""
     slash_re = re.compile(r"/+")
     start = 0
@@ -132,11 +141,10 @@ def _posix_root_hits(line, root):
         idx = line.find(root, start)
         if idx < 0:
             break
-        if _is_relative_prefix(line, idx) and not _escape_boundary(line, idx):
+        if _is_relative_prefix(line, idx) and not _escape_boundary(line, idx, escape_ends):
             start = idx + 1
             continue
-        rest = line[idx + len(root) :]
-        token_match = PATH_TOKEN_RE.match(rest)
+        token_match = PATH_TOKEN_RE.match(line, idx + len(root))
         token = token_match.group(0) if token_match else ""
         if _has_concrete_segment(token, slash_re):
             yield root.rstrip("/")
@@ -146,14 +154,14 @@ def _posix_root_hits(line, root):
 def find_abs_path_roots(line):
     """Return the set of abs-path roots matched in a single line."""
     roots = set()
+    escape_ends = _escape_ends(line)
     for root in POSIX_ROOTS:
-        roots.update(_posix_root_hits(line, root))
+        roots.update(_posix_root_hits(line, root, escape_ends))
     slash_or_backslash_re = re.compile(r"[\\/]+")
     for match in WINDOWS_DRIVE_RE.finditer(line):
-        if not _windows_drive_boundary(line, match.start()):
+        if not _windows_drive_boundary(line, match.start(), escape_ends):
             continue
-        rest = line[match.end() :]
-        token_match = PATH_TOKEN_RE.match(rest)
+        token_match = PATH_TOKEN_RE.match(line, match.end())
         token = token_match.group(0) if token_match else ""
         if _has_concrete_segment(token, slash_or_backslash_re):
             roots.add("<windows-drive>")

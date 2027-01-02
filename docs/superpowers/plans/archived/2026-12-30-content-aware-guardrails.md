@@ -153,7 +153,7 @@ Both default (`scripts/security`) and `--staged` (pre-commit) modes scan **git i
 - [x] Keep helper functions focused and typed; add docstrings where functions are non-trivial.
   **Done:** 2027-01-01 — functions kept small with docstrings.
 - [x] Make failures fail closed (including missing `pypdf`, unreadable/oversized report containers, malformed allowlist).
-  **Done:** 2027-01-01 — oversized (>10 MB) files skipped, oversized/malformed ZIP/PDF fail closed, missing pypdf fails closed, malformed allowlist entries rejected.
+  **Done:** 2027-01-01 — oversized (>10 MB) files skipped, oversized/malformed ZIP/PDF fail closed, missing pypdf fails closed, malformed allowlist entries rejected. Corrected 2027-01-02 per PR #50 review: oversized (>10 MB) files now fail closed for manual review instead of being skipped, so an oversized indexed report cannot be committed unseen.
 
 ## Phase 3 — Wiring and dependencies
 

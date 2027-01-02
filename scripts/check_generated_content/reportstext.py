@@ -1,8 +1,13 @@
 # Embedded plain-text and HTML report block detectors.
 
 
+import re
+
+from .errors import ScanError
 from .paths import normalize_newlines, sha256_text
-from .rules import HTML_BLOCK_RE, HTML_H1_RE, REPORT_TEXT_FENCE_RE, TEXT_TITLE_RE
+from .rules import HTML_H1_RE, REPORT_TEXT_FENCE_RE, TEXT_TITLE_RE
+
+MAX_REPORT_SPAN_BYTES = 32 * 1024 * 1024
 
 # ---------------------------------------------------------------------------
 # Plain-text (report-text) and HTML (report-html) block detection
@@ -17,6 +22,7 @@ def detect_report_text_findings(text):
     """Return findings for embedded plain-text report blocks."""
     lines = normalize_newlines(text).split("\n")
     results = []
+    budget = 0
     for i, line in enumerate(lines):
         stripped = line.strip()
         match = TEXT_TITLE_RE.fullmatch(stripped)
@@ -39,6 +45,9 @@ def detect_report_text_findings(text):
                 break
         span_lines = [line.rstrip() for line in lines[i:end]]
         span = "\n".join(span_lines).rstrip()
+        budget += len(span.encode("utf-8"))
+        if budget > MAX_REPORT_SPAN_BYTES:
+            raise ScanError("report-text spans exceed processing budget; inspect manually")
         digest = sha256_text(span)
         results.append(
             {
@@ -50,11 +59,23 @@ def detect_report_text_findings(text):
     return results
 
 
+OPEN_HTML_RE = re.compile(r"<html[^>]*>", re.IGNORECASE)
+CLOSE_HTML_RE = re.compile(r"</html>", re.IGNORECASE)
+
+
 def detect_report_html_findings(text):
     """Return findings for embedded HTML report blocks."""
     results = []
-    for match in HTML_BLOCK_RE.finditer(text):
-        block = match.group(0)
+    pos = 0
+    while True:
+        match = OPEN_HTML_RE.search(text, pos)
+        if match is None:
+            break
+        close = CLOSE_HTML_RE.search(text, match.end())
+        if close is None:
+            break  # forward-only: no closing tag remains for this or later tags
+        block = text[match.start() : close.end()]
+        pos = close.end()
         if "<title>github usage report</title>" not in block.lower():
             continue
         h1 = HTML_H1_RE.search(block)

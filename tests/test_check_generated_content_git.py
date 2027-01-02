@@ -26,7 +26,13 @@ TMP = "/" + "tmp"
 
 def git(repo: Path, *args: str) -> None:
     env = os.environ.copy()
-    env.update({"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z"})
+    env.update(
+        {
+            "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+    )
     subprocess.run(["git", *args], cwd=repo, check=True, env=env, capture_output=True, text=True)
 
 
@@ -99,7 +105,9 @@ class GitModeScannerTests(unittest.TestCase):
         git(self.repo, "add", "scripts/generated_content_allowlist.toml")
         result = scanner(self.repo, "--staged")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("abs-path", result.stderr)
+        self.assertIn("dup.txt:2: abs-path", result.stderr)
+        self.assertNotIn("dup.txt:1:", result.stderr)
+        self.assertIn("stale allowlist entry", result.stderr)
 
     # staged-only detection: index blob is scanned, working tree ignored
 

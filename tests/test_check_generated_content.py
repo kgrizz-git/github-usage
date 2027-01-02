@@ -436,6 +436,7 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("report-pdf", result.stderr)
 
+    @unittest.skipUnless(_pypdf_available(), "pypdf required")
     def test_report_pdf_garbage_fail_closed(self):
         path = self.write("garbage.pdf", b"%PDF-1.4\n" + b"\x00\xff\xfe" * 8)
         result = run_scanner(path)
@@ -486,6 +487,7 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
 
+    @unittest.skipUnless(_pypdf_available(), "pypdf required")
     def test_text_mentioning_pdf_marker_is_text_scanned(self):
         content = b"%PDF- is a file signature\n" + (TMP + "/scratch/foo\n").encode()
         path = self.write("mentions-pdf.txt", content)
@@ -494,6 +496,7 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertIn("abs-path", result.stderr)
         self.assertNotIn("malformed PDF", result.stderr)
 
+    @unittest.skipUnless(_pypdf_available(), "pypdf required")
     def test_midline_pdf_version_mention_is_text_scanned(self):
         content = b"see %PDF-1.4 spec\n" + (TMP + "/scratch/foo\n").encode()
         path = self.write("midline.pdf.txt", content)
@@ -502,6 +505,7 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertIn("abs-path", result.stderr)
         self.assertNotIn("malformed PDF", result.stderr)
 
+    @unittest.skipUnless(_pypdf_available(), "pypdf required")
     def test_malformed_ascii_pdf_genuine_header_fails_closed(self):
         content = b"%PDF-1.4\nGitHub Usage Report\nUsername: octocat\nPeriod: current month\n"
         path = self.write("broken.pdf", content)
