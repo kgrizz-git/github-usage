@@ -39,12 +39,16 @@ def _validate_entry_fields(item, entries):
     return {"path": path, "rule": rule, "hash": digest, "count": count, "reason": reason}
 
 
-def parse_allowlist(data):
-    """Parse allowlist bytes into a list of validated entry dicts."""
+def _allowlist_doc(data):
     try:
-        doc = tomllib.loads(data.decode("utf-8"))
+        return tomllib.loads(data.decode("utf-8"))
     except Exception as exc:
         raise ScanError(f"malformed allowlist TOML: {exc}") from exc
+
+
+def parse_allowlist(data):
+    """Parse allowlist bytes into a list of validated entry dicts."""
+    doc = _allowlist_doc(data)
     raw_entries = doc.get("entries")
     if not isinstance(raw_entries, list):
         raise ScanError("allowlist must contain an 'entries' list")

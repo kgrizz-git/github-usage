@@ -50,6 +50,12 @@ def _xlsx_shared_strings(zf, names, ns):
     return shared
 
 
+def _xlsx_resolve_rel_target(target):
+    if target.startswith("/"):
+        return target.lstrip("/")
+    return posixpath.normpath(posixpath.join("xl", target))
+
+
 def _xlsx_part_by_id(zf):
     """Map relationship ids to resolved part paths from workbook.xml.rels."""
     try:
@@ -67,12 +73,18 @@ def _xlsx_part_by_id(zf):
         target = rel.get("Target")
         if not rid or not target:
             continue
-        if target.startswith("/"):
-            resolved = target.lstrip("/")
-        else:
-            resolved = posixpath.normpath(posixpath.join("xl", target))
-        part_by_id[rid] = resolved
+        part_by_id[rid] = _xlsx_resolve_rel_target(target)
     return part_by_id
+
+
+def _xlsx_sheet_rid(sheet, rid_ns):
+    rid = sheet.get(rid_ns) or sheet.get("r:id")
+    if rid is not None:
+        return rid
+    for key, value in sheet.attrib.items():
+        if key.endswith("}id") or key == "id":
+            return value
+    return None
 
 
 def _xlsx_sheet_part_map(wb_root, ns, part_by_id):
@@ -81,16 +93,34 @@ def _xlsx_sheet_part_map(wb_root, ns, part_by_id):
     sheet_part_by_name = {}
     for sheet in wb_root.iter(f"{ns}sheet"):
         name = sheet.get("name")
-        rid = sheet.get(rid_ns) or sheet.get("r:id")
-        if rid is None:
-            for key, value in sheet.attrib.items():
-                if key.endswith("}id") or key == "id":
-                    rid = value
-                    break
+        rid = _xlsx_sheet_rid(sheet, rid_ns)
         target = part_by_id.get(rid) if rid else None
         if name and target:
             sheet_part_by_name[name] = target
     return sheet_part_by_name
+
+
+def _inline_str_cell_text(cell, ns):
+    is_el = cell.find(f"{ns}is")
+    if is_el is None:
+        return None
+    return "".join(node.text or "" for node in is_el.iter(f"{ns}t"))
+
+
+def _shared_cell_text(cell, ns, shared):
+    v = cell.find(f"{ns}v")
+    if v is None or v.text is None:
+        return None
+    with contextlib.suppress(ValueError, IndexError):
+        return shared[int(v.text)]
+    return None
+
+
+def _plain_cell_text(cell, ns):
+    v = cell.find(f"{ns}v")
+    if v is None or v.text is None:
+        return None
+    return v.text
 
 
 def _xlsx_sheet_cell_lines(root, ns, shared):
@@ -98,18 +128,13 @@ def _xlsx_sheet_cell_lines(root, ns, shared):
     for cell in root.iter(f"{ns}c"):
         ctype = cell.get("t")
         if ctype == "inlineStr":
-            is_el = cell.find(f"{ns}is")
-            if is_el is not None:
-                lines.append("".join(node.text or "" for node in is_el.iter(f"{ns}t")))
+            text = _inline_str_cell_text(cell, ns)
         elif ctype == "s":
-            v = cell.find(f"{ns}v")
-            if v is not None and v.text is not None:
-                with contextlib.suppress(ValueError, IndexError):
-                    lines.append(shared[int(v.text)])
+            text = _shared_cell_text(cell, ns, shared)
         else:
-            v = cell.find(f"{ns}v")
-            if v is not None and v.text is not None:
-                lines.append(v.text)
+            text = _plain_cell_text(cell, ns)
+        if text is not None:
+            lines.append(text)
     return lines
 
 

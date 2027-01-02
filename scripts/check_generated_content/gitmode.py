@@ -206,6 +206,18 @@ def run_file_paths(paths):
     return finish(unsuppressed, len(allowlist))
 
 
+def _index_blob_matches(path, mode_, sha, oversized, blob_map):
+    if mode_ == "160000":
+        return []  # gitlink: recorded, not followed
+    if sha in oversized:
+        handle_oversized(path, sha, oversized)
+        return []
+    data = blob_map.get(sha)
+    if data is None:
+        raise ScanError(f"index blob missing for {path}")
+    return scan_blob(path, data, allow_containers=(mode_ != "120000"))
+
+
 def run_git_mode(mode):
     """Default (full index) and --staged modes."""
     entries = list_index_entries()
@@ -228,18 +240,9 @@ def run_git_mode(mode):
             continue
         seen_paths.add(path)
         mode_, sha = path_modes.get(path, ("", ""))
-        if mode_:
-            if mode_ == "160000":
-                continue  # gitlink: recorded, not followed
-            if sha in oversized:
-                handle_oversized(path, sha, oversized)
-                continue
-            data = blob_map.get(sha)
-            if data is None:
-                raise ScanError(f"index blob missing for {path}")
-            matches.extend(scan_blob(path, data, allow_containers=(mode_ != "120000")))
-        else:
+        if not mode_:
             raise ScanError(f"staged path {path} has no index entry; refusing to scan working tree")
+        matches.extend(_index_blob_matches(path, mode_, sha, oversized, blob_map))
     unsuppressed = apply_allowlist(matches, allowlist)
     for match in unsuppressed:
         emit_finding(match)
