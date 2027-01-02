@@ -89,7 +89,7 @@ ESCAPE_TAIL_RE = re.compile(
     r"(\\[nrtbfv0a'\"\\]|\\x[0-9a-fA-F]{1,2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}"
     r"|\\[0-7]{1,3}|\\N\{[^}]*\}|\\e)$"
 )
-CSI_TAIL_RE = re.compile(r"(?:\x1b|\\e|\\033|\\0?33|\\x1b|\\u001b)\[[0-9;]*[A-Za-z]?$")
+CSI_TAIL_RE = re.compile(r"(?:\x1b|\\[eE]|\\033|\\0?33|\\x1[bB]|\\u001[bB])\[[0-9;]*[A-Za-z]?$")
 
 
 def _escape_boundary(line, idx):

@@ -454,6 +454,9 @@ class ContentAwareScannerTests(unittest.TestCase):
             "octal\\012" + USERS + "/x",
             "esc-e\\e[31m" + TMP + "/x",
             "esc-033\\033[31m" + TMP + "/x",
+            "color\\x1B[31m" + TMP + "/x",
+            "\\u001B[31m" + TMP + "/x",
+            "\\E[31m" + TMP + "/x",
             "boot\\n" + "C:" + "\\" + "Users" + "\\" + "x" + "\\" + "y",
         ]
         for index, line in enumerate(cases):
