@@ -23,34 +23,7 @@ def is_nonempty_payload(value):
     return False
 
 
-def detect_json(data):
-    """Detect report-json: whole-file JSON object matching the report shape."""
-    text = decode_text_bytes(data)
-    if text.startswith("\ufeff"):
-        text = text[1:]
-    try:
-        obj = json.loads(text)
-    except Exception:
-        stripped = text.lstrip()
-        if not stripped.startswith("{"):
-            return False
-        keys = {key for key in REPORT_KEYS if re.search(rf'"{re.escape(key)}"\s*:', text)}
-        if "forecast" in keys:
-            return True
-        if "username" in keys and ("period" in keys or "generated_at" in keys):
-            return True
-        if len(keys) >= 2:
-            return True
-        # Truncated single-key exports still count when the value is nonempty.
-        empty_values = {"", "null", "false", "{}", "[]", "{", "["}
-        for key in keys:
-            value = re.search(rf'"{re.escape(key)}"\s*:\s*([^,}}\]]*)', text)
-            if value is None:
-                continue
-            val = value.group(1).strip().strip('"').strip()
-            if val and val.lower() not in empty_values:
-                return True
-        return False
+def _json_object_report(obj):
     if not isinstance(obj, dict):
         return False
     keys = set(obj)
@@ -61,6 +34,60 @@ def detect_json(data):
     if len(keys & REPORT_KEYS) >= 2:
         return True
     return any(key in REPORT_KEYS and is_nonempty_payload(obj[key]) for key in keys)
+
+
+def _json_fallback_report(text):
+    stripped = text.lstrip()
+    if not stripped.startswith("{"):
+        return False
+    keys = {key for key in REPORT_KEYS if re.search(rf'"{re.escape(key)}"\s*:', text)}
+    if "forecast" in keys:
+        return True
+    if "username" in keys and ("period" in keys or "generated_at" in keys):
+        return True
+    if len(keys) >= 2:
+        return True
+    # Truncated single-key exports still count when the value is nonempty.
+    empty_values = {"", "null", "false", "{}", "[]", "{", "["}
+    for key in keys:
+        value = re.search(rf'"{re.escape(key)}"\s*:\s*([^,}}\]]*)', text)
+        if value is None:
+            continue
+        val = value.group(1).strip().strip('"').strip()
+        if val and val.lower() not in empty_values:
+            return True
+    return False
+
+
+def detect_json(data):
+    """Detect report-json: whole-file JSON object matching the report shape."""
+    text = decode_text_bytes(data)
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    try:
+        obj = json.loads(text)
+    except Exception:
+        return _json_fallback_report(text)
+    return _json_object_report(obj)
+
+
+def _csv_metadata_row(rows):
+    for row in rows[1:]:
+        if len(row) >= 2 and row[0] in {"username", "period", "generated_at"}:
+            return True
+    return False
+
+
+def _csv_known_sections(rows):
+    section_names = set()
+    for row in rows[1:]:
+        if len(row) == 1:
+            cell = row[0]
+            if cell.startswith("### ") and cell.endswith(" ###"):
+                name = cell[4:-4]
+                if name in CSV_KNOWN_SECTIONS:
+                    section_names.add(name)
+    return section_names
 
 
 def detect_csv(data):
@@ -81,17 +108,9 @@ def detect_csv(data):
     rows = [row for row in rows if any(cell.strip() for cell in row)]
     if not rows or rows[0] != ["### Report Metadata ###"]:
         return False
-    for row in rows[1:]:
-        if len(row) >= 2 and row[0] in {"username", "period", "generated_at"}:
-            return True
-    section_names = set()
-    for row in rows[1:]:
-        if len(row) == 1:
-            cell = row[0]
-            if cell.startswith("### ") and cell.endswith(" ###"):
-                name = cell[4:-4]
-                if name in CSV_KNOWN_SECTIONS:
-                    section_names.add(name)
+    if _csv_metadata_row(rows):
+        return True
+    section_names = _csv_known_sections(rows)
     known_sections = len(section_names)
     has_data_row = any(len(row) >= 2 for row in rows[1:])
     return known_sections >= 3 and has_data_row

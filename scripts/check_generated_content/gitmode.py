@@ -100,6 +100,39 @@ def apply_allowlist(matches, allowlist):
     return unsuppressed
 
 
+def _validate_filename_entry(entry, path):
+    expected = sha256_text(path)
+    found = 1 if (FILENAME_RE.search(path) and expected == entry["hash"]) else 0
+    if found != entry["count"]:
+        raise ScanError(
+            f"stale allowlist entry for {path}: rule generated-filename "
+            f"expected count {entry['count']}, found {found}"
+        )
+
+
+def _validate_blob_entry(entry, path, path_modes, blob_map, oversized):
+    mode = path_modes.get(path, ("", ""))[0]
+    if mode == "160000":
+        raise ScanError(f"stale allowlist entry: gitlink has no blob: {path}")
+    sha = path_modes.get(path, ("", ""))[1]
+    if sha in oversized:
+        raise ScanError(f"allowlist entry exceeds size cap and cannot be validated: {path}")
+    data = blob_map.get(sha)
+    if data is None:
+        raise ScanError(f"stale allowlist entry: index blob missing for {path}")
+    path_matches = scan_blob(path, data, allow_containers=(mode != "120000"))
+    count = sum(
+        1
+        for match in path_matches
+        if match["rule"] == entry["rule"] and match["hash"] == entry["hash"]
+    )
+    if count != entry["count"]:
+        raise ScanError(
+            f"stale allowlist entry for {path}: rule {entry['rule']} "
+            f"hash {entry['hash']} expected count {entry['count']}, found {count}"
+        )
+
+
 def validate_allowlist(entries, index_paths, blob_map, path_modes, oversized=None):
     """Re-evaluate every allowlist entry against the full index."""
     index_path_set = set(index_paths)
@@ -111,34 +144,9 @@ def validate_allowlist(entries, index_paths, blob_map, path_modes, oversized=Non
         if entry["rule"] == "generated-filename":
             # Filename matches are emitted against the path, not the blob, so
             # validate them from the path directly (no blob required).
-            expected = sha256_text(path)
-            found = 1 if (FILENAME_RE.search(path) and expected == entry["hash"]) else 0
-            if found != entry["count"]:
-                raise ScanError(
-                    f"stale allowlist entry for {path}: rule generated-filename "
-                    f"expected count {entry['count']}, found {found}"
-                )
+            _validate_filename_entry(entry, path)
             continue
-        mode = path_modes.get(path, ("", ""))[0]
-        if mode == "160000":
-            raise ScanError(f"stale allowlist entry: gitlink has no blob: {path}")
-        sha = path_modes.get(path, ("", ""))[1]
-        if sha in oversized:
-            raise ScanError(f"allowlist entry exceeds size cap and cannot be validated: {path}")
-        data = blob_map.get(sha)
-        if data is None:
-            raise ScanError(f"stale allowlist entry: index blob missing for {path}")
-        path_matches = scan_blob(path, data, allow_containers=(mode != "120000"))
-        count = sum(
-            1
-            for match in path_matches
-            if match["rule"] == entry["rule"] and match["hash"] == entry["hash"]
-        )
-        if count != entry["count"]:
-            raise ScanError(
-                f"stale allowlist entry for {path}: rule {entry['rule']} "
-                f"hash {entry['hash']} expected count {entry['count']}, found {count}"
-            )
+        _validate_blob_entry(entry, path, path_modes, blob_map, oversized)
 
 
 def emit_finding(match):
@@ -158,6 +166,18 @@ def finish(unsuppressed, allowlist_count):
     return 0
 
 
+def _filename_match(path):
+    if not FILENAME_RE.search(path):
+        return None
+    return make_match(
+        path,
+        "generated-filename",
+        sha256_text(path),
+        None,
+        f"generated filename: {path}",
+    )
+
+
 def run_file_paths(paths):
     """file-paths mode: scan the given files from disk."""
     allowlist = load_allowlist_disk()
@@ -172,21 +192,16 @@ def run_file_paths(paths):
                 f"{path}: oversized file ({size} bytes > {MAX_FILE_BYTES}); inspect manually"
             )
         try:
-            with open(path, "rb") as handle:
+            # Paths come from the operator's explicit CLI arguments; the
+            # guardrail scanner is meant to read exactly those files.
+            with open(path, "rb") as handle:  # NOSONAR
                 data = handle.read()
         except OSError as exc:
             raise ScanError(f"cannot read {path}: {exc}") from exc
         matches.extend(scan_blob(path, data))
-        if FILENAME_RE.search(path):
-            matches.append(
-                make_match(
-                    path,
-                    "generated-filename",
-                    sha256_text(path),
-                    None,
-                    f"generated filename: {path}",
-                )
-            )
+        filename_match = _filename_match(path)
+        if filename_match is not None:
+            matches.append(filename_match)
     unsuppressed = apply_allowlist(matches, allowlist)
     return finish(unsuppressed, len(allowlist))
 
@@ -204,16 +219,9 @@ def run_git_mode(mode):
     matches = []
     # Full-index filename backstop in every mode.
     for path in index_paths:
-        if FILENAME_RE.search(path):
-            matches.append(
-                make_match(
-                    path,
-                    "generated-filename",
-                    sha256_text(path),
-                    None,
-                    f"generated filename: {path}",
-                )
-            )
+        filename_match = _filename_match(path)
+        if filename_match is not None:
+            matches.append(filename_match)
     seen_paths = set()
     for path in scan_paths:
         if path in seen_paths:

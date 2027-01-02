@@ -704,8 +704,9 @@ class ContentAwareScannerTests(unittest.TestCase):
         with zipfile.ZipFile(buf, "w") as archive:
             archive.writestr("xl/workbook.xml", wb)
             archive.writestr("xl/_rels/workbook.xml.rels", rels)
+        data = buf.getvalue()
         with self.assertRaises(scanner.ScanError):
-            scanner.extract_xlsx(buf.getvalue())
+            scanner.extract_xlsx(data)
 
     def test_parse_allowlist_rejects_unknown_rule_and_duplicates(self):
         scanner = load_scanner_module()

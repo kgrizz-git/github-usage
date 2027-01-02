@@ -28,6 +28,121 @@ def _xlsx_fail(message):
     raise ScanError(f"invalid xlsx container: {message}")
 
 
+def _xlsx_sheet_names(wb_root, ns):
+    names_out = []
+    for sheet in wb_root.iter(f"{ns}sheet"):
+        name = sheet.get("name")
+        if name:
+            names_out.append(name)
+    return names_out
+
+
+def _xlsx_shared_strings(zf, names, ns):
+    shared = []
+    if "xl/sharedStrings.xml" not in names:
+        return shared
+    try:
+        ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))  # nosec B314 untrusted container, fail-closed wrapper
+    except Exception as exc:
+        _xlsx_fail(f"malformed xl/sharedStrings.xml: {exc}")
+    for si in ss_root.iter(f"{ns}si"):
+        shared.append("".join(node.text or "" for node in si.iter(f"{ns}t")))
+    return shared
+
+
+def _xlsx_part_by_id(zf):
+    """Map relationship ids to resolved part paths from workbook.xml.rels."""
+    try:
+        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))  # nosec B314 untrusted container, fail-closed wrapper
+    except KeyError:
+        rels_root = None
+    except Exception as exc:
+        _xlsx_fail(f"malformed xl/_rels/workbook.xml.rels: {exc}")
+    pkg_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+    part_by_id = {}
+    if rels_root is None:
+        return part_by_id
+    for rel in rels_root.iter(f"{pkg_ns}Relationship"):
+        rid = rel.get("Id")
+        target = rel.get("Target")
+        if not rid or not target:
+            continue
+        if target.startswith("/"):
+            resolved = target.lstrip("/")
+        else:
+            resolved = posixpath.normpath(posixpath.join("xl", target))
+        part_by_id[rid] = resolved
+    return part_by_id
+
+
+def _xlsx_sheet_part_map(wb_root, ns, part_by_id):
+    rels_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    rid_ns = rels_ns + "id"
+    sheet_part_by_name = {}
+    for sheet in wb_root.iter(f"{ns}sheet"):
+        name = sheet.get("name")
+        rid = sheet.get(rid_ns) or sheet.get("r:id")
+        if rid is None:
+            for key, value in sheet.attrib.items():
+                if key.endswith("}id") or key == "id":
+                    rid = value
+                    break
+        target = part_by_id.get(rid) if rid else None
+        if name and target:
+            sheet_part_by_name[name] = target
+    return sheet_part_by_name
+
+
+def _xlsx_sheet_cell_lines(root, ns, shared):
+    lines = []
+    for cell in root.iter(f"{ns}c"):
+        ctype = cell.get("t")
+        if ctype == "inlineStr":
+            is_el = cell.find(f"{ns}is")
+            if is_el is not None:
+                lines.append("".join(node.text or "" for node in is_el.iter(f"{ns}t")))
+        elif ctype == "s":
+            v = cell.find(f"{ns}v")
+            if v is not None and v.text is not None:
+                with contextlib.suppress(ValueError, IndexError):
+                    lines.append(shared[int(v.text)])
+        else:
+            v = cell.find(f"{ns}v")
+            if v is not None and v.text is not None:
+                lines.append(v.text)
+    return lines
+
+
+def _xlsx_is_report(sheet_names, cell_lines_by_sheet):
+    metadata_ok = False
+    for name, lines in cell_lines_by_sheet.items():
+        if name == "Metadata" and all(label in lines for label in XLSX_METADATA_LABELS):
+            metadata_ok = True
+            break
+    report_sheets = [name for name in sheet_names if name in XLSX_REPORT_DISTINCTIVE_SHEETS]
+    report_has_data = any(
+        any(line.strip() for line in cell_lines_by_sheet[name])
+        for name in report_sheets
+        if name in cell_lines_by_sheet
+    )
+    return bool((metadata_ok and report_sheets) or (len(report_sheets) >= 3 and report_has_data))
+
+
+def _xlsx_resolve_part(sheet_name, sheet_part_by_name, sheet_names, names):
+    part = sheet_part_by_name.get(sheet_name)
+    if part is None:
+        # Fall back to name-order alignment (rarely needed).
+        idx = sheet_names.index(sheet_name)
+        candidates = sorted(name for name in names if XLSX_SHEET_RE.match(name))
+        part = candidates[idx] if idx < len(candidates) else None
+    if part is None or part not in names:
+        _xlsx_fail(
+            f"sheet {sheet_name!r} declares missing worksheet part "
+            f"{part if part is not None else '(unresolved)'}"
+        )
+    return part
+
+
 def extract_xlsx(data):
     """Return (sheet_names, cell_lines, is_report) for a valid xlsx zip.
 
@@ -51,108 +166,28 @@ def extract_xlsx(data):
     if total > MAX_ZIP_UNCOMPRESSED:
         _xlsx_fail(f"zip uncompressed size exceeds cap ({total} > {MAX_ZIP_UNCOMPRESSED})")
     try:
-        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))  # nosec B314 untrusted container, fail-closed wrapper
     except Exception as exc:
         _xlsx_fail(f"malformed xl/workbook.xml: {exc}")
     ns = f"{{{XML_NS}}}"
-    sheet_names = []
-    for sheet in wb_root.iter(f"{ns}sheet"):
-        name = sheet.get("name")
-        if name:
-            sheet_names.append(name)
-    shared = []
-    if "xl/sharedStrings.xml" in names:
-        try:
-            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-        except Exception as exc:
-            _xlsx_fail(f"malformed xl/sharedStrings.xml: {exc}")
-        for si in ss_root.iter(f"{ns}si"):
-            shared.append("".join(node.text or "" for node in si.iter(f"{ns}t")))
+    sheet_names = _xlsx_sheet_names(wb_root, ns)
+    shared = _xlsx_shared_strings(zf, names, ns)
     # Map workbook sheet names to their worksheet parts via xl/_rels/workbook.xml.rels
     # so cells are attributed to the correct sheet regardless of file naming order.
-    try:
-        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-    except KeyError:
-        rels_root = None
-    except Exception as exc:
-        _xlsx_fail(f"malformed xl/_rels/workbook.xml.rels: {exc}")
-    rels_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-    pkg_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
-    part_by_id = {}
-    if rels_root is not None:
-        for rel in rels_root.iter(f"{pkg_ns}Relationship"):
-            rid = rel.get("Id")
-            target = rel.get("Target")
-            if not rid or not target:
-                continue
-            if target.startswith("/"):
-                resolved = target.lstrip("/")
-            else:
-                resolved = posixpath.normpath(posixpath.join("xl", target))
-            part_by_id[rid] = resolved
-    sheet_part_by_name = {}
-    rid_ns = rels_ns + "id"
-    for sheet in wb_root.iter(f"{ns}sheet"):
-        name = sheet.get("name")
-        rid = sheet.get(rid_ns) or sheet.get("r:id")
-        if rid is None:
-            for key, value in sheet.attrib.items():
-                if key.endswith("}id") or key == "id":
-                    rid = value
-                    break
-        target = part_by_id.get(rid) if rid else None
-        if name and target:
-            sheet_part_by_name[name] = target
+    part_by_id = _xlsx_part_by_id(zf)
+    sheet_part_by_name = _xlsx_sheet_part_map(wb_root, ns, part_by_id)
     cell_lines_by_sheet = {}
     all_cell_lines = []
     for sheet_name in sheet_names:
-        part = sheet_part_by_name.get(sheet_name)
-        if part is None:
-            # Fall back to name-order alignment (rarely needed).
-            idx = sheet_names.index(sheet_name)
-            candidates = sorted(name for name in names if XLSX_SHEET_RE.match(name))
-            part = candidates[idx] if idx < len(candidates) else None
-        if part is None or part not in names:
-            _xlsx_fail(
-                f"sheet {sheet_name!r} declares missing worksheet part "
-                f"{part if part is not None else '(unresolved)'}"
-            )
+        part = _xlsx_resolve_part(sheet_name, sheet_part_by_name, sheet_names, names)
         try:
-            root = ET.fromstring(zf.read(part))
+            root = ET.fromstring(zf.read(part))  # nosec B314 untrusted container, fail-closed wrapper
         except Exception as exc:
             _xlsx_fail(f"malformed {part}: {exc}")
-        lines = []
-        for cell in root.iter(f"{ns}c"):
-            ctype = cell.get("t")
-            if ctype == "inlineStr":
-                is_el = cell.find(f"{ns}is")
-                if is_el is not None:
-                    lines.append("".join(node.text or "" for node in is_el.iter(f"{ns}t")))
-            elif ctype == "s":
-                v = cell.find(f"{ns}v")
-                if v is not None and v.text is not None:
-                    with contextlib.suppress(ValueError, IndexError):
-                        lines.append(shared[int(v.text)])
-            else:
-                v = cell.find(f"{ns}v")
-                if v is not None and v.text is not None:
-                    lines.append(v.text)
+        lines = _xlsx_sheet_cell_lines(root, ns, shared)
         cell_lines_by_sheet[sheet_name] = lines
         all_cell_lines.extend(lines)
-    metadata_ok = False
-    for name, lines in cell_lines_by_sheet.items():
-        if name == "Metadata" and all(label in lines for label in XLSX_METADATA_LABELS):
-            metadata_ok = True
-            break
-    report_sheets = [name for name in sheet_names if name in XLSX_REPORT_DISTINCTIVE_SHEETS]
-    report_has_data = any(
-        any(line.strip() for line in cell_lines_by_sheet[name])
-        for name in report_sheets
-        if name in cell_lines_by_sheet
-    )
-    is_report = bool(
-        (metadata_ok and report_sheets) or (len(report_sheets) >= 3 and report_has_data)
-    )
+    is_report = _xlsx_is_report(sheet_names, cell_lines_by_sheet)
     return sheet_names, all_cell_lines, is_report
 
 

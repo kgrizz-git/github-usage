@@ -22,6 +22,29 @@ def _url_class(ch):
     return ch.isascii() and (ch.isalnum() or ch in "+.-")
 
 
+def _url_scheme_start(text, idx):
+    """Return the leftmost alpha scheme start before "://" at idx, else None."""
+    j = idx - 1
+    while j >= 0 and _url_class(text[j]):
+        j -= 1
+    run_start = j + 1
+    # Leftmost match: first alpha scheme char with at least one class char
+    # after it before the "://" (scheme length >= 2).
+    p = run_start
+    while p < idx - 1 and not (text[p].isascii() and text[p].isalpha()):
+        p += 1
+    if p < idx - 1 and text[p].isascii() and text[p].isalpha():
+        return p
+    return None
+
+
+def _url_token_end(text, idx):
+    k = idx + 3
+    while k < len(text) and not (text[k].isspace() or text[k] in URL_STOP_CHARS):
+        k += 1
+    return k
+
+
 def strip_url_tokens(text):
     """Remove web/scheme URL tokens except file: URLs (linear scan).
 
@@ -36,33 +59,21 @@ def strip_url_tokens(text):
         idx = text.find("://", search)
         if idx < 0:
             break
-        j = idx - 1
-        while j >= 0 and _url_class(text[j]):
-            j -= 1
-        run_start = j + 1
-        scheme_start = run_start
-        # Leftmost match: first alpha scheme char with at least one class char
-        # after it before the "://" (scheme length >= 2).
-        p = run_start
-        while p < idx - 1 and not (text[p].isascii() and text[p].isalpha()):
-            p += 1
-        if p < idx - 1 and text[p].isascii() and text[p].isalpha():
-            scheme_start = p
-            scheme = text[scheme_start:idx]
-            k = idx + 3
-            while k < len(text) and not (text[k].isspace() or text[k] in URL_STOP_CHARS):
-                k += 1
-            if k == idx + 3:
-                search = idx + 3
-                continue
-            if scheme.lower() == "file":
-                search = k
-                continue
-            out.append(text[last:scheme_start])
-            last = k
-            search = k
-        else:
+        scheme_start = _url_scheme_start(text, idx)
+        if scheme_start is None:
             search = idx + 3
+            continue
+        scheme = text[scheme_start:idx]
+        k = _url_token_end(text, idx)
+        if k == idx + 3:
+            search = idx + 3
+            continue
+        if scheme.lower() == "file":
+            search = k
+            continue
+        out.append(text[last:scheme_start])
+        last = k
+        search = k
     out.append(text[last:])
     return "".join(out)
 
@@ -89,7 +100,7 @@ ESCAPE_TAIL_RE = re.compile(
     r"(\\[nrtbfv0a'\"\\]|\\x[0-9a-fA-F]{1,2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}"
     r"|\\[0-7]{1,3}|\\N\{[^}]*\}|\\e)$"
 )
-CSI_TAIL_RE = re.compile(r"(?:\x1b|\\[eE]|\\033|\\0?33|\\x1[bB]|\\u001[bB])\[[0-9;]*[A-Za-z]?$")
+CSI_TAIL_RE = re.compile(r"(?:\x1b|\\[eE]|\\0?33|\\x1[bB]|\\u001[bB])\[[0-9;]*[A-Za-z]?$")
 
 
 def _escape_boundary(line, idx):
@@ -105,33 +116,42 @@ def _escape_boundary(line, idx):
     return bool(ESCAPE_TAIL_RE.search(prefix) or CSI_TAIL_RE.search(prefix))
 
 
+def _windows_drive_boundary(line, start):
+    if start <= 0:
+        return True
+    prev = line[start - 1]
+    prev_blocking = (prev.isascii() and prev.isalnum()) or prev == "_"
+    return not prev_blocking or _escape_boundary(line, start)
+
+
+def _posix_root_hits(line, root):
+    """Yield concrete-segment hits for one POSIX root marker."""
+    slash_re = re.compile(r"/+")
+    start = 0
+    while True:
+        idx = line.find(root, start)
+        if idx < 0:
+            break
+        if _is_relative_prefix(line, idx) and not _escape_boundary(line, idx):
+            start = idx + 1
+            continue
+        rest = line[idx + len(root) :]
+        token_match = PATH_TOKEN_RE.match(rest)
+        token = token_match.group(0) if token_match else ""
+        if _has_concrete_segment(token, slash_re):
+            yield root.rstrip("/")
+        start = idx + 1
+
+
 def find_abs_path_roots(line):
     """Return the set of abs-path roots matched in a single line."""
     roots = set()
-    slash_re = re.compile(r"/+")
     for root in POSIX_ROOTS:
-        start = 0
-        while True:
-            idx = line.find(root, start)
-            if idx < 0:
-                break
-            if _is_relative_prefix(line, idx) and not _escape_boundary(line, idx):
-                start = idx + 1
-                continue
-            rest = line[idx + len(root) :]
-            token_match = PATH_TOKEN_RE.match(rest)
-            token = token_match.group(0) if token_match else ""
-            if _has_concrete_segment(token, slash_re):
-                roots.add(root.rstrip("/"))
-            start = idx + 1
+        roots.update(_posix_root_hits(line, root))
     slash_or_backslash_re = re.compile(r"[\\/]+")
     for match in WINDOWS_DRIVE_RE.finditer(line):
-        start = match.start()
-        if start > 0:
-            prev = line[start - 1]
-            prev_blocking = (prev.isascii() and prev.isalnum()) or prev == "_"
-            if prev_blocking and not _escape_boundary(line, start):
-                continue
+        if not _windows_drive_boundary(line, match.start()):
+            continue
         rest = line[match.end() :]
         token_match = PATH_TOKEN_RE.match(rest)
         token = token_match.group(0) if token_match else ""

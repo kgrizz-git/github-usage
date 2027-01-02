@@ -78,6 +78,8 @@ REPORT_KEYS = frozenset(
         "storage_analysis",
     }
 )
+REPORT_MONTHLY_COSTS = "Monthly Costs"
+
 CSV_KNOWN_SECTIONS = frozenset(
     {
         "Report Metadata",
@@ -89,7 +91,7 @@ CSV_KNOWN_SECTIONS = frozenset(
         "Storage Summary",
         "Copilot Usage",
         "Git LFS",
-        "Monthly Costs",
+        REPORT_MONTHLY_COSTS,
         "Top Repos by Minutes",
         "Top Repos by Cost",
         "Artifact Storage",
@@ -103,7 +105,7 @@ CSV_KNOWN_SECTIONS = frozenset(
 XLSX_METADATA_LABELS = frozenset({"Username", "Period", "Generated At"})
 XLSX_REPORT_DISTINCTIVE_SHEETS = frozenset(
     {
-        "Monthly Costs",
+        REPORT_MONTHLY_COSTS,
         "Repos Minutes",
         "Repos Cost",
         "SKU Breakdown",
@@ -117,7 +119,7 @@ PDF_REPORT_HEADINGS = (
     "Actions",
     "Copilot",
     "Git LFS",
-    "Monthly Costs",
+    REPORT_MONTHLY_COSTS,
     "Top Repos",
     "Key Insights",
     "Sources",
