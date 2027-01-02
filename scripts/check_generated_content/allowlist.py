@@ -10,32 +10,37 @@ from .rules import ALLOWED_RULES, ALLOWLIST_PATH, HEX64_RE
 # Allowlist
 
 
+def _require(condition, message):
+    if not condition:
+        raise ScanError(message)
+
+
 def _validate_entry_fields(item, entries):
-    if not isinstance(item, dict):
-        raise ScanError("allowlist entry must be a table")
+    _require(isinstance(item, dict), "allowlist entry must be a table")
     for field in ("path", "rule", "hash", "reason"):
-        if field not in item:
-            raise ScanError(f"allowlist entry missing required field: {field}")
+        _require(field in item, f"allowlist entry missing required field: {field}")
     path = item["path"]
     rule = item["rule"]
     digest = item["hash"]
     reason = item["reason"]
     count = item.get("count", 1)
-    if not isinstance(path, str) or not path:
-        raise ScanError("allowlist entry has invalid path")
-    if rule not in ALLOWED_RULES:
-        raise ScanError(f"allowlist entry has unknown rule: {rule!r}")
-    if not isinstance(digest, str) or not HEX64_RE.match(digest):
-        raise ScanError(f"allowlist entry has invalid sha256 hash: {digest!r}")
-    if not isinstance(count, int) or count < 1:
-        raise ScanError(f"allowlist entry has invalid count: {count!r}")
-    if not isinstance(reason, str) or not reason:
-        raise ScanError("allowlist entry has invalid reason")
-    if rule == "generated-filename" and count != 1:
-        raise ScanError(f"allowlist entry for {path}: generated-filename count must be 1")
+    _require(isinstance(path, str) and bool(path), "allowlist entry has invalid path")
+    _require(rule in ALLOWED_RULES, f"allowlist entry has unknown rule: {rule!r}")
+    _require(
+        isinstance(digest, str) and HEX64_RE.match(digest) is not None,
+        f"allowlist entry has invalid sha256 hash: {digest!r}",
+    )
+    _require(isinstance(count, int) and count >= 1, f"allowlist entry has invalid count: {count!r}")
+    _require(isinstance(reason, str) and bool(reason), "allowlist entry has invalid reason")
+    _require(
+        not (rule == "generated-filename" and count != 1),
+        f"allowlist entry for {path}: generated-filename count must be 1",
+    )
     key = (path, rule, digest)
-    if any(entry_key(entry) == key for entry in entries):
-        raise ScanError(f"duplicate allowlist entry for {path}: rule {rule} hash {digest[:12]}")
+    _require(
+        not any(entry_key(entry) == key for entry in entries),
+        f"duplicate allowlist entry for {path}: rule {rule} hash {digest[:12]}",
+    )
     return {"path": path, "rule": rule, "hash": digest, "count": count, "reason": reason}
 
 
