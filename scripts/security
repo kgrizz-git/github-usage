@@ -24,7 +24,7 @@ else
 fi
 
 echo "==> content guardrails"
-if ! scripts/check-generated-content; then
+if ! scripts/python scripts/check-generated-content; then
   exit 1
 fi
 

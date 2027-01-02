@@ -22,7 +22,7 @@ repos:
     hooks:
       - id: check-generated-content
         name: Check generated content
-        entry: scripts/check-generated-content --pre-commit
+        entry: scripts/python scripts/check-generated-content --pre-commit
         language: system
         pass_filenames: true
         always_run: true

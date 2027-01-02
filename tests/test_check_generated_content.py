@@ -443,6 +443,46 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertIn("error: malformed PDF", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_escape_sequence_and_ansi_separators_flag_paths(self):
+        USERS_LINE = "failed\\n" + USERS + "/alice/private"
+        cases = [
+            USERS_LINE,
+            "tab\\t" + TMP + "/x",
+            "cr\\r" + TMP + "/x",
+            "hex\\x0a" + USERS + "/x",
+            "uni\\u0041" + USERS + "/x",
+            "octal\\012" + USERS + "/x",
+            "esc-e\\e[31m" + TMP + "/x",
+            "esc-033\\033[31m" + TMP + "/x",
+            "boot\\n" + "C:" + "\\" + "Users" + "\\" + "x" + "\\" + "y",
+        ]
+        for index, line in enumerate(cases):
+            with self.subTest(line=line):
+                path = self.write(f"esc{index}.txt", line + "\n")
+                result = run_scanner(path)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("abs-path", result.stderr)
+
+    def test_ansi_raw_escape_flags_path(self):
+        content = b"\x1b[31m" + (TMP + "/x\n").encode()
+        path = self.write("ansi-raw.bin", content)
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("abs-path", result.stderr)
+
+    def test_escape_separators_negatives(self):
+        lines = [
+            "docs" + TMP + "/foo",
+            "src" + USERS + "/bar",
+            "${var}" + TMP + "/x",
+            "." + TMP + "/foo",
+            "`" + TMP + "/` directory",
+        ]
+        path = self.write("escneg.txt", "\n".join(lines) + "\n")
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+
     def test_text_mentioning_pdf_marker_is_text_scanned(self):
         content = b"%PDF- is a file signature\n" + (TMP + "/scratch/foo\n").encode()
         path = self.write("mentions-pdf.txt", content)
@@ -639,6 +679,30 @@ class ContentAwareScannerTests(unittest.TestCase):
     def test_corrupt_non_workbook_zip_skipped(self):
         scanner = load_scanner_module()
         self.assertIsNone(scanner.extract_xlsx(b"PK\x03\x04not-a-zip"))
+
+    def test_xlsx_missing_declared_sheet_fails_closed(self):
+        import io as io_module
+        import zipfile
+
+        scanner = load_scanner_module()
+        buf = io_module.BytesIO()
+        ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        wb = (
+            f'<workbook xmlns="{ns}" xmlns:r="http://schemas.openxmlformats.org/'
+            'officeDocument/2006/relationships"><sheets><sheet name="Data" '
+            'sheetId="1" r:id="rId1"/></sheets></workbook>'
+        ).encode()
+        rels = (
+            b'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/'
+            b'package/2006/relationships"><Relationship Id="rId1" Type="'
+            b'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            b'Target="worksheets/sheet1.xml"/></Relationships>'
+        )
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("xl/workbook.xml", wb)
+            archive.writestr("xl/_rels/workbook.xml.rels", rels)
+        with self.assertRaises(scanner.ScanError):
+            scanner.extract_xlsx(buf.getvalue())
 
     def test_parse_allowlist_rejects_unknown_rule_and_duplicates(self):
         scanner = load_scanner_module()
