@@ -103,13 +103,27 @@ CSI_TAIL_RE = re.compile(r"(?:\x1b|\\[eE]|\\0?33|\\x1[bB]|\\u001[bB])\[[0-9;]*[A
 ESCAPE_FINDER_RE = re.compile(
     r"(?:\x1b|\\[eE]|\\0?33|\\x1[bB]|\\u001[bB])\[[0-9;]*[A-Za-z]?"
     r"|\\[0-7]{1,3}|\\x[0-9a-fA-F]{1,2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}"
-    r"|\\N\{[^}]*\}|\\[nrtbfv0a'\"\\]|\\e"
+    r"|\\N\{[^}\\]*\}|\\[nrtbfv0a'\"\\]|\\e"
 )
 
 
 def _escape_ends(line):
-    """Return positions where an escape sequence or color code ends in line."""
-    return {match.end() for match in ESCAPE_FINDER_RE.finditer(line)}
+    """Return positions where an escape sequence or color code ends in line.
+
+    Matches are collected with one-character advances so overlapping escapes
+    (for example a literal backslash before \\n in twice-escaped logs) are
+    all recognized; finditer's non-overlapping matches would miss them.
+    """
+    ends = set()
+    pos = 0
+    while pos < len(line):
+        match = ESCAPE_FINDER_RE.match(line, pos)
+        if match is not None:
+            ends.add(match.end())
+            pos = match.start() + 1
+        else:
+            pos += 1
+    return ends
 
 
 def _escape_boundary(line, idx, escape_ends):

@@ -21,7 +21,7 @@ The invalid-token GitHub probe is skipped by default. Set `GITHUB_USAGE_LIVE_TES
 Install optional development tools:
 
 ```sh
-python3 -m venv .venv
+python3.11 -m venv .venv
 scripts/python -m pip install -e '.[dev,gui]'
 scripts/python -m pre_commit install
 scripts/python -m pre_commit install --hook-type pre-push

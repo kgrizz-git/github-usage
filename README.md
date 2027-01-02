@@ -19,7 +19,7 @@ Requires **Python 3.11+** and a GitHub token with access to your account's billi
 From a checkout:
 
 ```sh
-python3 -m venv .venv
+python3.11 -m venv .venv
 scripts/python -m pip install -e .
 ./start.sh setup
 ```
@@ -35,7 +35,7 @@ gh auth login -h github.com -s user
 
 The local full report does not load the token saved by setup in `.env.email-report`.
 
-Prefer an interactive interface? Install `scripts/python -m pip install -e '.[gui]'`, then run `./start.sh` in a terminal. `./start.sh` uses the repository’s `.venv` (create it with `python3 -m venv .venv` first on a fresh checkout). The core CLI works wherever Python is available; local scheduling requires macOS.
+Prefer an interactive interface? Install `scripts/python -m pip install -e '.[gui]'`, then run `./start.sh` in a terminal. `./start.sh` uses the repository’s `.venv` (create it with `python3.11 -m venv .venv` first on a fresh checkout; use your Python 3.11+ interpreter). The core CLI works wherever Python is available; local scheduling requires macOS.
 
 ## Schedule email reports
 

@@ -459,6 +459,7 @@ class ContentAwareScannerTests(unittest.TestCase):
             "\\u001B[31m" + TMP + "/x",
             "\\E[31m" + TMP + "/x",
             "boot\\n" + "C:" + "\\" + "Users" + "\\" + "x" + "\\" + "y",
+            "double" + "\\" + "\\n" + USERS + "/alice/private",
         ]
         for index, line in enumerate(cases):
             with self.subTest(line=line):
