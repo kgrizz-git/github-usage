@@ -193,12 +193,9 @@ def extract_xlsx(data):
 
 def extract_pdf_text(data):
     """Extract text from a PDF with pypdf; fail closed on problems."""
-    try:
-        import logging
+    import logging
 
-        logging.getLogger("pypdf").setLevel(logging.CRITICAL)
-    except Exception:
-        pass
+    logging.getLogger("pypdf").setLevel(logging.CRITICAL)
     try:
         from pypdf import PdfReader
     except ImportError as exc:
