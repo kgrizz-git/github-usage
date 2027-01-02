@@ -40,7 +40,6 @@ MAX_PDF_PAGES = 200
 MAX_PDF_TEXT_BYTES = 2 * 1024 * 1024
 
 FILENAME_RE = re.compile(r"(^|/)github-usage-[^/]*\.json$")
-URL_TOKEN_RE = re.compile(r"[a-z][a-z0-9+.-]+://[^\s\"'<>),;]+", re.IGNORECASE)
 PATH_TOKEN_RE = re.compile(r"[^\s\"'`<>{}[\]()=;,|&]*")
 WINDOWS_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
 GENUINE_PDF_HEADER_RE = re.compile(rb"(?:^|\n)%PDF-\d", re.M)
@@ -341,16 +340,56 @@ def is_placeholder_segment(segment):
     return cleaned == "..." or (cleaned.startswith("<") and cleaned.endswith(">"))
 
 
+URL_STOP_CHARS = set("\"'<>),;")
+
+
+def _url_class(ch):
+    return ch.isascii() and (ch.isalnum() or ch in "+.-")
+
+
 def strip_url_tokens(text):
-    """Remove web/scheme URL tokens except file: URLs."""
+    """Remove web/scheme URL tokens except file: URLs (linear scan).
 
-    def repl(match):
-        scheme = match.group(0).split("://", 1)[0]
-        if scheme.lower() == "file":
-            return match.group(0)
-        return ""
-
-    return URL_TOKEN_RE.sub(repl, text)
+    A regex sub here is quadratic on long class-char runs because every start
+    position backtracks through the run; the manual scan keeps pre-commit fast
+    on minified/long-line files.
+    """
+    out = []
+    last = 0
+    search = 0
+    while True:
+        idx = text.find("://", search)
+        if idx < 0:
+            break
+        j = idx - 1
+        while j >= 0 and _url_class(text[j]):
+            j -= 1
+        run_start = j + 1
+        scheme_start = run_start
+        # Leftmost match: first alpha scheme char with at least one class char
+        # after it before the "://" (scheme length >= 2).
+        p = run_start
+        while p < idx - 1 and not (text[p].isascii() and text[p].isalpha()):
+            p += 1
+        if p < idx - 1 and text[p].isascii() and text[p].isalpha():
+            scheme_start = p
+            scheme = text[scheme_start:idx]
+            k = idx + 3
+            while k < len(text) and not (text[k].isspace() or text[k] in URL_STOP_CHARS):
+                k += 1
+            if k == idx + 3:
+                search = idx + 3
+                continue
+            if scheme.lower() == "file":
+                search = k
+                continue
+            out.append(text[last:scheme_start])
+            last = k
+            search = k
+        else:
+            search = idx + 3
+    out.append(text[last:])
+    return "".join(out)
 
 
 def _has_concrete_segment(token, split_re):
@@ -749,6 +788,12 @@ def extract_xlsx(data):
 def extract_pdf_text(data):
     """Extract text from a PDF with pypdf; fail closed on problems."""
     try:
+        import logging
+
+        logging.getLogger("pypdf").setLevel(logging.CRITICAL)
+    except Exception:
+        pass
+    try:
         from pypdf import PdfReader
     except ImportError as exc:
         raise PdfHardError(
@@ -862,14 +907,14 @@ def scan_blob(path, data, allow_containers=True):
             text = extract_pdf_text(data)
         except PdfHardError:
             raise
-        except ScanError as exc:
+        except ScanError:
             if genuine_header:
                 # A real PDF version header means this must scan as a PDF;
                 # a broken one fails closed instead of downgrading to text.
-                raise ScanError(f"malformed PDF: {exc}") from exc
+                raise
             text_decoded = try_decode_text(data)
             if text_decoded is None:
-                raise ScanError(f"malformed PDF: {exc}") from exc
+                raise
             return scan_text_blob(path, data)
         matches = []
         if is_pdf_report(text):
