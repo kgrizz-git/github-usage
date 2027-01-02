@@ -127,6 +127,7 @@ class ContentAwareScannerTests(unittest.TestCase):
             PRIVVAR + "/data",
             "C:" + "\\" + "Program Files" + "\\" + "python.exe",
             "C:" + "/" + "Program Files" + "/" + "python.exe",
+            "C:" + "//" + "Users" + "//" + "alice" + "//" + "file.txt",
             "C:" + "\\\\" + "Users" + "\\\\" + "alice" + "\\\\" + "file.txt",
             "C:" + "\\" + "<user>" + "\\" + "real",
             USERS + "/<user>/real/file.txt",
@@ -543,7 +544,11 @@ class ContentAwareScannerTests(unittest.TestCase):
     def test_malformed_zip_container_fails_closed(self):
         scanner = load_scanner_module()
         with self.assertRaises(scanner.ScanError):
-            scanner.extract_xlsx(b"PK\x03\x04not-a-zip")
+            scanner.extract_xlsx(b"PK\x03\x04not-a-zip xl/workbook.xml")
+
+    def test_corrupt_non_workbook_zip_skipped(self):
+        scanner = load_scanner_module()
+        self.assertIsNone(scanner.extract_xlsx(b"PK\x03\x04not-a-zip"))
 
     def test_parse_allowlist_rejects_unknown_rule_and_duplicates(self):
         scanner = load_scanner_module()
