@@ -5,6 +5,7 @@
 ## Security & Content Checks (top priority)
 
 - [ ] Remove the temporary `CVE-2026-137940` ignore in `scripts/security`, its `scripts/check-pillow-image-usage` guard and `tests/test_check_pillow_image_usage.py` coverage, and bump locked Pillow past 13.0.0 once a fixed release is published (upstream fix merged 2026-11-27; PyPI latest is 13.0.0 with no patched release yet). Pillow is only pulled in by the optional `export-pdf`/`test-pdf` extras via `fpdf2`, and the vulnerable `PIL.ImageMath` path is unused.
+- [ ] Content-guardrail separator gaps found in PR #50 full-branch review (non-blocking, false-negative direction only): private-mode CSI like raw `ESC[?25l`, raw C1 CSI `0x9b`, and ≥4-digit octal tails immediately before an absolute path are not treated as separators by `_escape_boundary` in `scripts/check_generated_content/paths.py` (SGR color codes, `\\n`/`\\t`/hex/unicode/octal/`\\e` introducers and uppercase hex are covered). Only if observed in saved logs; widen `CSI_TAIL_RE`/`ESCAPE_TAIL_RE` with tests, same class as the uppercase-hex fix in `79372b2`.
 - [ ] Add tests for the dependency/complexity/coverage gates' behavior (content-check and redaction tests are covered by the content-aware guardrails plan).
 
 ## Email Report Follow-Ups
