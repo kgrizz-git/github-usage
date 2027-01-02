@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Content-aware generated-report guardrail scanner.
+
+Thin entry shim; the implementation lives in the check_generated_content
+package next to this file so no single module exceeds the project's size
+guideline. See docs/superpowers/plans/archived/2026-12-30-content-aware-guardrails.md.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from check_generated_content import *  # noqa: F401,F403
+from check_generated_content import main
+
+if __name__ == "__main__":
+    sys.exit(main())

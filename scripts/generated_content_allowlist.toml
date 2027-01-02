@@ -1,0 +1,272 @@
+# Allowlist for the content-aware generated-report guardrails
+# (see docs/superpowers/plans/archived/2026-12-30-content-aware-guardrails.md).
+#
+# Schema: a list of entries under the top-level `entries` key. Each entry is
+# a table with:
+#   path   - repo-relative path of the indexed file the entry applies to
+#   rule   - one of: abs-path, generated-filename, report-json, report-csv,
+#            report-xlsx, report-pdf, report-text, report-html
+#   hash   - sha256 hex digest of the approved content for the entry
+#   count  - integer, default 1: approved number of matching spans/occurrences
+#   reason - short string describing why this exact path+rule+hash is allowed
+#
+# Canonical span and hash rules (fixed by the scanner):
+#   abs-path: one match per source line containing one or more matched
+#     paths; canonical span is the trimmed line; hash is SHA-256 of the
+#     newline-normalized (LF) UTF-8 bytes of the trimmed line; no line
+#     number is included.
+#   generated-filename: one match per matching repo-relative path; hash is
+#     SHA-256 of the path string.
+#   report-json, report-csv, report-xlsx, report-pdf: one whole-file match;
+#     hash is SHA-256 of the raw index blob bytes.
+#   report-text, report-html: one match per detected embedded report block;
+#     canonical span is the matched block (defined by the scanner); hash is
+#     SHA-256 of the newline-normalized block text.
+# report-text/report-html entries are supported; add exact block hashes here.
+
+
+[[entries]]
+path = "scripts/check"
+rule = "abs-path"
+hash = "3a19d013001b29438fe76906483a94252e8621f6f1765c7c73f2f47346e5f652"
+count = 1
+reason = "intentional /tmp scratch path in check harness"
+
+[[entries]]
+path = "scripts/check"
+rule = "abs-path"
+hash = "912278e03a82a517fba7e6a26a32e3bf71fe54b0575200b92783fa7b803e82cf"
+count = 1
+reason = "intentional /tmp scratch path in check harness"
+
+[[entries]]
+path = "scripts/check"
+rule = "abs-path"
+hash = "29951a1fb5bebd292b53341223ae64bb180ee36fd8cb8697a45bc173cb867fe3"
+count = 1
+reason = "intentional /tmp scratch path in check harness"
+
+[[entries]]
+path = "scripts/coverage-check"
+rule = "abs-path"
+hash = "8e81675e0e354c0ea346662c35d608d3568edb6a6c759c1a60fd777a1e47c6e5"
+count = 1
+reason = "intentional /tmp scratch path in coverage-check harness"
+
+[[entries]]
+path = "scripts/coverage-check"
+rule = "abs-path"
+hash = "33378213e7307c0cc912e29c5aab79c5a6ecfe271d688460c6a44a1c10dcbd27"
+count = 1
+reason = "intentional /tmp scratch path in coverage-check harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "b889b5b34f7312236b388f378b9c42263bd055482677b560ca498a452d21def9"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "523cb43e658d8bc22da3a23b8c9a1c081f75bd9569b927c5ced32fa1e1892484"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "d9bfe3b517271644ddd40697fc5e120482570a86cd761c43f7506eb7b62a36a2"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "742e4fc2b13a0c83d021f2d026adeb1c87eefbcb50f16f63d05fb35d674ac458"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "d4e042c7b404cc13eda190bdbdcf1bcc6195b0d4516e8804a0b5de80e7549df0"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "589868ad00586d871ca5250749cb2934c23ee2369a719ee3f746ef98559b4d2c"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "4ba257ce65ec54faa62621da94aad2700dedfdc0653250aa48aee9b21bb94346"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "edf9b6d2795dd519a313ca1cfee71efdfec9b128bad424847341662dfb7b2b9b"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "47986d215fab54d58f08a10028058aaf5d8649356d66ac517db11d3384634640"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "6149d6ee4050246647ecad123cde68c381f2be6345d793030608543e1a4f228b"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "9e5e02e4fe074974cd8fa63cbc8e98bb72c868432919806a652934394936460a"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "d417715b8abb173aa1cdf32af78be9ff55d5d3bdc6a8d90b21bac5655740925a"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "3a19d013001b29438fe76906483a94252e8621f6f1765c7c73f2f47346e5f652"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "912278e03a82a517fba7e6a26a32e3bf71fe54b0575200b92783fa7b803e82cf"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "29951a1fb5bebd292b53341223ae64bb180ee36fd8cb8697a45bc173cb867fe3"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "d260489f223031a3242be672cc6cb661c8da47e18ff96b6ce6f96248e17cf8b3"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "402ff2d36a2dd660c84ee9e5531167cedaab4ab7fde59a44e2a1ba44a4f1dfa7"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "scripts/smoke"
+rule = "abs-path"
+hash = "7ae88634b57caa41127c8f358125b4ef638709b3f5b0e42ac08362fd13e195a7"
+count = 1
+reason = "intentional /tmp scratch path in smoke harness"
+
+[[entries]]
+path = "tests/test_gui_reports.py"
+rule = "abs-path"
+hash = "e87c7e6234992661c75aa7d90e33d5350111d332e43146afeacda0a6e63e5193"
+count = 1
+reason = "intentional /tmp output path in gui reports test"
+
+[[entries]]
+path = "tests/test_gui_reports.py"
+rule = "abs-path"
+hash = "e741dca65bf6a467295dd41c85e21e8ecc3e4203772755f307a6a68ac9f5da0d"
+count = 1
+reason = "intentional /tmp output path in gui reports test"
+
+[[entries]]
+path = "tests/test_export_pdf.py"
+rule = "abs-path"
+hash = "a124667d636b311a773f150ee4ba700a6e262c66a0e1a4951824977e2f2298e1"
+count = 1
+reason = "intentional /tmp output path in pdf export test"
+
+[[entries]]
+path = "tests/test_export_xlsx.py"
+rule = "abs-path"
+hash = "4ed926202421dbef9d9c90791e63ec0ee5bda13ca91583195c3dbbfeb14b2e16"
+count = 1
+reason = "intentional /tmp output path in xlsx export test"
+
+[[entries]]
+path = "docs/superpowers/plans/archived/plan-export-reports.md"
+rule = "abs-path"
+hash = "ffca748b211c5e0e9f050cd6f5ddcce22783c6a2c3188c5c7ae1f84f3cf9fef4"
+count = 1
+reason = "intentional /tmp output path in archived export-reports plan"
+
+[[entries]]
+path = "tests/test_windows_install_commands.py"
+rule = "abs-path"
+hash = "aa7d906e2d75ebed9bccb215e20a3d427d64878ed0b9227c79a7aebb019133f9"
+count = 1
+reason = "intentional Windows path fixture in windows install commands test"
+
+[[entries]]
+path = "tests/test_windows_install_commands.py"
+rule = "abs-path"
+hash = "ff6bc53093018afc4e131120a04b094d8f329a5d069799649289c97b15a63342"
+count = 1
+reason = "intentional Windows path fixture in windows install commands test"
+
+[[entries]]
+path = "tests/test_windows_install_commands.py"
+rule = "abs-path"
+hash = "327a6f3c6d99e060bc0983a510aa4f41ed2074660d2b587cfe91cf8eb7b5e889"
+count = 1
+reason = "intentional escaped Windows path fixture in windows install commands test"
+
+[[entries]]
+path = "tests/test_windows_install_commands.py"
+rule = "abs-path"
+hash = "1b1118ec3e4d7f10c73916ffc5afcb8412bb1462afd445901ffd1e58fbd3fd28"
+count = 1
+reason = "intentional escaped Windows path fixture in windows install commands test"
+
+
+[[entries]]
+path = "tests/fixtures/export_report_data.json"
+rule = "report-json"
+hash = "f20d123f530fd507b3027709db0c7c02e155f77415b536840d9d206694eee8b0"
+count = 1
+reason = "report-shaped test fixture"
+
+[[entries]]
+path = "tests/fixtures/email_report_data.json"
+rule = "report-json"
+hash = "61c6c36d3057d0a2810b3998407389c44e33b3ee475ebdade2780a19b4f5b98d"
+count = 1
+reason = "report-shaped test fixture"
+
+[[entries]]
+path = "docs/superpowers/plans/archived/plan-email-report.md"
+rule = "report-text"
+hash = "580596e73fa9fcdde9a8f06d6d730b56db6b187d790b7903f29d90aa18e06361"
+count = 1
+reason = "archived plan embedded sample report"

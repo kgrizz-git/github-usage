@@ -21,6 +21,7 @@ The invalid-token GitHub probe is skipped by default. Set `GITHUB_USAGE_LIVE_TES
 Install optional development tools:
 
 ```sh
+python3.11 -m venv .venv
 scripts/python -m pip install -e '.[dev,gui]'
 scripts/python -m pre_commit install
 scripts/python -m pre_commit install --hook-type pre-push
@@ -34,9 +35,11 @@ Run local security checks:
 scripts/security
 ```
 
-The public GitHub repository also uses GitHub code scanning with CodeQL default setup. The `Security` workflow's `Repository security checks` job runs `scripts/security` (also runnable locally) for repository-level checks without uploading SARIF: Gitleaks, `pip-audit`, Bandit, and the Pillow image-usage guard. Its separate `Known-vulnerable actions (zizmor)` job fails on GitHub Actions references with known security advisories (including SHA-pinned actions, which Dependabot alerts do not cover).
+The public GitHub repository also uses GitHub code scanning with CodeQL default setup. The `Security` workflow's `Repository security checks` job runs `scripts/security` (also runnable locally) for repository-level checks without uploading SARIF: Gitleaks, the content-aware generated-report/path guard (`scripts/check-generated-content`), the Pillow image-usage guard, `pip-audit`, and Bandit. Its separate `Known-vulnerable actions (zizmor)` job fails on GitHub Actions references with known security advisories (including SHA-pinned actions, which Dependabot alerts do not cover).
 
 `scripts/security` audits the full locked dependency set from `uv.lock` (all extras) when `uv` is installed; without `uv` it audits the current Python environment instead.
+
+The pre-commit `check-generated-content` hook runs the same scanner in `--pre-commit` mode: staged-only filename lists use staged mode, while empty lists (deletion-only commits) or non-staged filename sets (`--all-files`, explicit `--files`) use full-index mode. Raw MIME/`.eml` attachments with base64-encoded bodies are outside the detector contract: the scanner does not decode MIME, so decode such bodies (or commit the decoded report text) before the guard can see them.
 
 Run documentation checks:
 

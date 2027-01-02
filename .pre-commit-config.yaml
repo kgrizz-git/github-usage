@@ -20,11 +20,12 @@ repos:
       - id: gitleaks
   - repo: local
     hooks:
-      - id: forbid-generated-reports
-        name: Forbid generated reports
-        entry: Generated github-usage report files should not be committed.
-        language: fail
-        files: ^github-usage-.*\.json$
+      - id: check-generated-content
+        name: Check generated content
+        entry: scripts/python scripts/check-generated-content --pre-commit
+        language: system
+        pass_filenames: true
+        always_run: true
       - id: check-backups
         name: Check backup file policy
         entry: scripts/check-backups
