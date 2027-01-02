@@ -165,11 +165,21 @@ class ContentAwareScannerTests(unittest.TestCase):
             "scripts" + VAR + "/log",
             "." + TMP + "/foo",
             "`" + TMP + "/` directory",
+            '{"a":"' + TMP + '/","b":"hello"}',
+            '{"path":"' + TMP + '/"}',
+            "a," + TMP + "/,b",
         ]
         path = self.write("clean.txt", "\n".join(lines) + "\n")
         result = run_scanner(path)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
+
+    def test_abs_path_concrete_in_compact_json(self):
+        content = '{"a":"' + TMP + '/foo","b":1}'
+        path = self.write("compact.json", content)
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("abs-path", result.stderr)
 
     # report-json: fixture copies with renamed extensions
 
@@ -230,6 +240,35 @@ class ContentAwareScannerTests(unittest.TestCase):
         result = run_scanner(path)
         self.assertEqual(result.returncode, 1)
         self.assertIn("report-json", result.stderr)
+
+    def test_report_json_truncated_single_key_detected(self):
+        cases = [
+            b'{"username": "octocat"',
+            b'{"username":"octocat"',
+            b'{"warnings": ["x"',
+            b'{"actions": {"minutes": 1250.0"',
+        ]
+        for index, content in enumerate(cases):
+            with self.subTest(content=content):
+                path = self.write(f"truncated{index}.json", content)
+                result = run_scanner(path)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("report-json", result.stderr)
+
+    def test_report_json_truncated_empty_values_negative(self):
+        cases = [
+            b'{"username": ""',
+            b'{"username": null',
+            b'{"warnings": false',
+            b'{"warnings": []',
+            b'{"warnings": {}',
+        ]
+        for index, content in enumerate(cases):
+            with self.subTest(content=content):
+                path = self.write(f"empty{index}.json", content)
+                result = run_scanner(path)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stderr, "")
 
     def test_report_json_negatives(self):
         negatives = [
@@ -406,17 +445,62 @@ class ContentAwareScannerTests(unittest.TestCase):
         self.assertIn("abs-path", result.stderr)
         self.assertNotIn("malformed PDF", result.stderr)
 
+    def test_midline_pdf_version_mention_is_text_scanned(self):
+        content = b"see %PDF-1.4 spec\n" + (TMP + "/scratch/foo\n").encode()
+        path = self.write("midline.pdf.txt", content)
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("abs-path", result.stderr)
+        self.assertNotIn("malformed PDF", result.stderr)
+
+    def test_malformed_ascii_pdf_genuine_header_fails_closed(self):
+        content = b"%PDF-1.4\nGitHub Usage Report\nUsername: octocat\nPeriod: current month\n"
+        path = self.write("broken.pdf", content)
+        result = run_scanner(path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("malformed PDF", result.stderr)
+        self.assertNotIn("report-text", result.stderr)
+        self.assertNotIn("report-pdf", result.stderr)
+
+    def test_utf16_bom_reports_detected(self):
+        report = '{"username": "octocat", "period": "current_month"}'
+        text_block = "GitHub Usage Report for octocat\nGenerated: 2026-01-01\n"
+        path_line = TMP + "/scratch/foo\n"
+        bom_variants = [
+            (b"\xff\xfe", "utf-16-le"),
+            (b"\xfe\xff", "utf-16-be"),
+            (b"\xff\xfe\x00\x00", "utf-32-le"),
+            (b"\x00\x00\xfe\xff", "utf-32-be"),
+        ]
+        for bom, encoding in bom_variants:
+            with self.subTest(encoding=encoding):
+                for name, text in (("json.json", report), ("text.txt", text_block)):
+                    data = bom + text.encode(encoding)
+                    path = self.write("bom-" + encoding + "-" + name, data)
+                    result = run_scanner(path)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("report-", result.stderr)
+                path = self.write("bom-" + encoding + "-path.txt", bom + path_line.encode(encoding))
+                result = run_scanner(path)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("abs-path", result.stderr)
+
     def test_report_pdf_oversized_fail_closed(self):
         path = self.write("big.pdf", b"%PDF-" + b"%" * (11 * 1024 * 1024))
         result = run_scanner(path)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("oversized report container", result.stderr)
+        self.assertIn("oversized file", result.stderr)
+        self.assertIn("inspect manually", result.stderr)
 
-    def test_oversized_plain_text_skipped(self):
-        path = self.write("big.txt", b"x" * (10 * 1024 * 1024 + 1))
+    def test_oversized_plain_text_fail_closed(self):
+        path = self.write(
+            "big.txt", b"x" * (10 * 1024 * 1024 + 1) + (TMP + "/scratch/foo\n").encode()
+        )
         result = run_scanner(path)
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("skipping oversized file", result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("oversized file", result.stderr)
+        self.assertIn("inspect manually", result.stderr)
+        self.assertNotIn("abs-path", result.stderr)
 
     # report-text
 

@@ -41,7 +41,9 @@ MAX_PDF_TEXT_BYTES = 2 * 1024 * 1024
 
 FILENAME_RE = re.compile(r"(^|/)github-usage-[^/]*\.json$")
 URL_TOKEN_RE = re.compile(r"[a-z][a-z0-9+.-]+://[^\s\"'<>),;]+", re.IGNORECASE)
+PATH_TOKEN_RE = re.compile(r"[^\s\"'`<>{}[\]()=;,|&]*")
 WINDOWS_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
+GENUINE_PDF_HEADER_RE = re.compile(rb"(?:^|\n)%PDF-\d", re.M)
 TEXT_TITLE_RE = re.compile(r"^GitHub Usage Report for (.+)$")
 REPORT_TEXT_FENCE_RE = re.compile(r"^\s*(?:```|~~~)\s*$")
 HTML_BLOCK_RE = re.compile(r"<html[^>]*>.*?</html>", re.DOTALL | re.IGNORECASE)
@@ -383,7 +385,7 @@ def find_abs_path_roots(line):
                 start = idx + 1
                 continue
             rest = line[idx + len(root) :]
-            token_match = re.match(r"[^\s]*", rest)
+            token_match = PATH_TOKEN_RE.match(rest)
             token = token_match.group(0) if token_match else ""
             if _has_concrete_segment(token, slash_re):
                 roots.add(root.rstrip("/"))
@@ -391,7 +393,7 @@ def find_abs_path_roots(line):
     slash_or_backslash_re = re.compile(r"[\\/]+")
     for match in WINDOWS_DRIVE_RE.finditer(line):
         rest = line[match.end() :]
-        token_match = re.match(r"[^\s]*", rest)
+        token_match = PATH_TOKEN_RE.match(rest)
         token = token_match.group(0) if token_match else ""
         if _has_concrete_segment(token, slash_or_backslash_re):
             roots.add("<windows-drive>")
@@ -400,6 +402,44 @@ def find_abs_path_roots(line):
 
 def normalize_newlines(text):
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def decode_text_bytes(data):
+    """Decode BOM-marked UTF-8/16/32 text; otherwise UTF-8 with replacement.
+
+    UTF-32 BOMs are tested before UTF-16 because their byte prefixes overlap
+    (UTF-32LE starts with the UTF-16LE BOM). Windows-generated text files
+    commonly carry these BOMs and must not bypass the detectors.
+    """
+    if data[:4] == b"\xff\xfe\x00\x00":
+        return data[4:].decode("utf-32-le", errors="replace")
+    if data[:4] == b"\x00\x00\xfe\xff":
+        return data[4:].decode("utf-32-be", errors="replace")
+    if data[:2] == b"\xff\xfe":
+        return data[2:].decode("utf-16-le", errors="replace")
+    if data[:2] == b"\xfe\xff":
+        return data[2:].decode("utf-16-be", errors="replace")
+    return data.decode("utf-8", errors="replace")
+
+
+def try_decode_text(data):
+    """Return strictly decoded text, or None when not decodable text."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        if data[:4] == b"\xff\xfe\x00\x00":
+            return data[4:].decode("utf-32-le")
+        if data[:4] == b"\x00\x00\xfe\xff":
+            return data[4:].decode("utf-32-be")
+        if data[:2] == b"\xff\xfe":
+            return data[2:].decode("utf-16-le")
+        if data[:2] == b"\xfe\xff":
+            return data[2:].decode("utf-16-be")
+    except UnicodeDecodeError:
+        return None
+    return None
 
 
 def sha256_text(text):
@@ -431,7 +471,9 @@ def is_nonempty_payload(value):
 
 def detect_json(data):
     """Detect report-json: whole-file JSON object matching the report shape."""
-    text = data.decode("utf-8-sig", errors="replace")
+    text = decode_text_bytes(data)
+    if text.startswith("\ufeff"):
+        text = text[1:]
     try:
         obj = json.loads(text)
     except Exception:
@@ -443,7 +485,18 @@ def detect_json(data):
             return True
         if "username" in keys and ("period" in keys or "generated_at" in keys):
             return True
-        return len(keys) >= 2
+        if len(keys) >= 2:
+            return True
+        # Truncated single-key exports still count when the value is nonempty.
+        empty_values = {"", "null", "false", "{}", "[]", "{", "["}
+        for key in keys:
+            value = re.search(rf'"{re.escape(key)}"\s*:\s*([^,}}\]]*)', text)
+            if value is None:
+                continue
+            val = value.group(1).strip().strip('"').strip()
+            if val and val.lower() not in empty_values:
+                return True
+        return False
     if not isinstance(obj, dict):
         return False
     keys = set(obj)
@@ -461,7 +514,7 @@ def detect_csv(data):
     import csv as csv_module
     import io as io_module
 
-    text = data.decode("utf-8", errors="replace")
+    text = decode_text_bytes(data)
     if text.startswith("\ufeff"):
         text = text[1:]
     with contextlib.suppress(OverflowError, ValueError):
@@ -757,9 +810,9 @@ def abs_path_match(path, line_no, digest, roots):
 
 
 def scan_text_blob(path, data):
-    """Scan a text blob (UTF-8 with replacement) for abs paths and report shapes."""
+    """Scan a text blob (BOM-aware UTF-8/16/32) for abs paths and report shapes."""
     matches = []
-    text = data.decode("utf-8", errors="replace")
+    text = decode_text_bytes(data)
     for n, _trimmed, digest, roots in iter_abs_path_matches(text):
         matches.append(abs_path_match(path, n, digest, roots))
     if detect_json(data):
@@ -782,15 +835,11 @@ def scan_blob(path, data, allow_containers=True):
     is_zip = data[:4] == b"PK\x03\x04"
     is_pdf = b"%PDF-" in data[:PDF_MAGIC_WINDOW]
     if len(data) > MAX_FILE_BYTES:
-        # Oversized report containers fail closed for manual review; other
-        # oversized files are skipped. Classify magic BEFORE the size skip so
-        # a large PDF/XLSX cannot slip past the container detectors.
-        if is_zip or is_pdf:
-            raise ScanError(
-                f"{path}: oversized report container "
-                f"({len(data)} bytes > {MAX_FILE_BYTES}); inspect manually"
-            )
-        return []
+        # Oversized files fail closed for manual review instead of silently
+        # approving content the detectors never saw; the cap itself remains.
+        raise ScanError(
+            f"{path}: oversized file ({len(data)} bytes > {MAX_FILE_BYTES}); inspect manually"
+        )
     if is_zip:
         if not allow_containers:
             return []  # symlink blobs are text-only
@@ -808,14 +857,18 @@ def scan_blob(path, data, allow_containers=True):
     if is_pdf:
         if not allow_containers:
             return []
+        genuine_header = GENUINE_PDF_HEADER_RE.search(data[:PDF_MAGIC_WINDOW]) is not None
         try:
             text = extract_pdf_text(data)
         except PdfHardError:
             raise
-        except ScanError:
-            try:
-                data.decode("utf-8")
-            except UnicodeDecodeError as exc:
+        except ScanError as exc:
+            if genuine_header:
+                # A real PDF version header means this must scan as a PDF;
+                # a broken one fails closed instead of downgrading to text.
+                raise ScanError(f"malformed PDF: {exc}") from exc
+            text_decoded = try_decode_text(data)
+            if text_decoded is None:
                 raise ScanError(f"malformed PDF: {exc}") from exc
             return scan_text_blob(path, data)
         matches = []
@@ -851,9 +904,8 @@ def load_index_blobs(entries):
     """Return (blobs, oversized) for non-gitlink index blobs.
 
     Size caps are applied BEFORE reading: blobs larger than MAX_FILE_BYTES are
-    never loaded into memory. `oversized` maps their sha to size; callers peek
-    only the first bytes to classify container magic and fail closed on
-    oversized PDF/ZIP containers while skipping other oversized files.
+    never loaded into memory. `oversized` maps their sha to size so callers can
+    fail closed on any oversized file instead of scanning it unseen.
     """
     shas = [sha for mode, sha, _path in entries if mode != "160000"]
     sizes = git_blob_sizes(shas)
@@ -864,31 +916,10 @@ def load_index_blobs(entries):
     return read_blobs(kept), oversized
 
 
-def git_blob_prefix(sha, count=8):
-    """Read only the first `count` bytes of a blob without full allocation."""
-    proc = subprocess.Popen(
-        ["git", "cat-file", "blob", sha],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        return proc.stdout.read(count) if proc.stdout else b""
-    finally:
-        proc.kill()
-        proc.wait()
-
-
 def handle_oversized(path, sha, oversized_sizes):
-    """Fail closed on oversized report containers; skip/note other huge files."""
-    prefix = git_blob_prefix(sha, PDF_MAGIC_WINDOW)
-    if prefix[:4] == b"PK\x03\x04" or b"%PDF-" in prefix:
-        raise ScanError(
-            f"{path}: oversized report container "
-            f"({oversized_sizes[sha]} bytes > {MAX_FILE_BYTES}); inspect manually"
-        )
-    print(
-        f"note: skipping oversized file {path} ({oversized_sizes[sha]} bytes > {MAX_FILE_BYTES})",
-        file=sys.stderr,
+    """Fail closed on oversized files instead of skipping them unseen."""
+    raise ScanError(
+        f"{path}: oversized file ({oversized_sizes[sha]} bytes > {MAX_FILE_BYTES}); inspect manually"
     )
 
 
@@ -1005,21 +1036,9 @@ def run_file_paths(paths):
         except OSError as exc:
             raise ScanError(f"cannot read {path}: {exc}") from exc
         if size > MAX_FILE_BYTES:
-            try:
-                with open(path, "rb") as handle:
-                    prefix = handle.read(PDF_MAGIC_WINDOW)
-            except OSError as exc:
-                raise ScanError(f"cannot read {path}: {exc}") from exc
-            if prefix[:4] == b"PK\x03\x04" or b"%PDF-" in prefix:
-                raise ScanError(
-                    f"{path}: oversized report container "
-                    f"({size} bytes > {MAX_FILE_BYTES}); inspect manually"
-                )
-            print(
-                f"note: skipping oversized file {path} ({size} bytes > {MAX_FILE_BYTES})",
-                file=sys.stderr,
+            raise ScanError(
+                f"{path}: oversized file ({size} bytes > {MAX_FILE_BYTES}); inspect manually"
             )
-            continue
         try:
             with open(path, "rb") as handle:
                 data = handle.read()
