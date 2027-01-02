@@ -136,10 +136,12 @@ class ContentAwareScannerTests(unittest.TestCase):
             TMP + "/...secret",
             "file:///" + "tmp" + "/file.txt",
         ]
-        path = self.write("abs.txt", "\n".join(lines) + "\n")
-        result = run_scanner(path)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("abs-path", result.stderr)
+        for index, line in enumerate(lines):
+            with self.subTest(line=line):
+                path = self.write(f"abs{index}.txt", line + "\n")
+                result = run_scanner(path)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("abs-path", result.stderr)
 
     # abs-path negatives
 
@@ -277,6 +279,10 @@ class ContentAwareScannerTests(unittest.TestCase):
             {"errors": {}},
             {"username": ""},
             {"name": "pkg", "version": "1.0"},
+            {"username": False},
+            {"username": True},
+            {"copilot": 0},
+            {"actions": 0.0},
         ]
         for payload in negatives:
             with self.subTest(payload=payload):

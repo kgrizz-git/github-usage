@@ -40,7 +40,9 @@ MAX_PDF_PAGES = 200
 MAX_PDF_TEXT_BYTES = 2 * 1024 * 1024
 
 FILENAME_RE = re.compile(r"(^|/)github-usage-[^/]*\.json$")
-PATH_TOKEN_RE = re.compile(r"[^\s\"'`<>{}[\]()=;,|&]*")
+# < and > stay allowed inside tokens: placeholder segments like <user> must not
+# truncate the token, or later concrete segments after them go undetected.
+PATH_TOKEN_RE = re.compile(r"[^\s\"'`{}[\]()=;,|&]*")
 WINDOWS_DRIVE_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
 GENUINE_PDF_HEADER_RE = re.compile(rb"(?:^|\n)%PDF-\d", re.M)
 TEXT_TITLE_RE = re.compile(r"^GitHub Usage Report for (.+)$")
@@ -505,7 +507,11 @@ def is_nonempty_payload(value):
         return False
     if isinstance(value, str | list | dict):
         return len(value) > 0
-    return bool(isinstance(value, int | float | bool))
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int | float):
+        return value != 0
+    return False
 
 
 def detect_json(data):
