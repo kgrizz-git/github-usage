@@ -13,8 +13,12 @@ if [ -z "$PYTHON_BIN" ]; then
   fi
 fi
 
-if [ ! -x ".venv/bin/python" ]; then
-  "$PYTHON_BIN" -m venv .venv
+if [ -x ".venv/bin/python" ]; then
+  exec .venv/bin/python "$@"
 fi
 
-exec .venv/bin/python "$@"
+# No project venv yet (e.g. fresh CI checkout): fall back to the interpreter
+# that invoked this wrapper instead of bootstrapping a bare venv without the
+# project's dependencies (a bare venv would fail closed on optional deps like
+# pypdf even when the fallback interpreter has them installed).
+exec "$PYTHON_BIN" "$@"
